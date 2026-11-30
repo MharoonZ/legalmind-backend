@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import fitz
 from sqlalchemy import and_, func, or_, select
-from sqlalchemy.dialects.postgresql import insert
 
 from app.db.legal_corpus_models import (
-    AppUser,
     FileBlock,
     FileExtraction,
     FilePage,
@@ -24,6 +22,7 @@ from app.db.legal_corpus_models import (
     ReviewEvent,
 )
 from app.db.session import Database
+from app.services.legal_actor import LOCAL_PAGE_REVIEWER, Actor, ensure_actor
 from app.services.legal_extraction import ExtractedPage, ExtractionConfig, sha256_text
 
 
@@ -40,13 +39,16 @@ class ExtractionClaim:
     object_key: str
     sha256: str
     page_count: int
+    # Reviewed page corrections saved on the job by an administrator.
+    review_manifest: dict | None = None
 
 
 class LegalExtractionRepository:
     def __init__(self, db: Database) -> None:
         self.db = db
 
-    async def mark_blank(self, extraction_id: UUID, page_index: int, reason: str) -> bool:
+    async def mark_blank(self, extraction_id: UUID, page_index: int, reason: str, *,
+                         actor: Actor = LOCAL_PAGE_REVIEWER) -> bool:
         """Append a local visual decision without changing immutable extraction output."""
         reason = reason.strip()
         if not reason or len(reason) > 2000:
@@ -67,18 +69,8 @@ class LegalExtractionRepository:
             ).order_by(ReviewEvent.created_at.desc(), ReviewEvent.id.desc()).limit(1))).scalar_one_or_none()
             if last is not None and last.decision == "mark_blank":
                 return True
-            await session.execute(insert(AppUser).values(
-                id=uuid4(), auth_provider="local_development",
-                auth_subject="unauthenticated_visual_review",
-                display_name="Local visual reviewer (identity not verified)",
-                role="user",
-            ).on_conflict_do_nothing(index_elements=["auth_provider", "auth_subject"]))
-            actor = (await session.execute(select(AppUser).where(
-                AppUser.auth_provider == "local_development",
-                AppUser.auth_subject == "unauthenticated_visual_review",
-            ))).scalar_one()
             session.add(ReviewEvent(
-                id=uuid4(), actor_id=actor.id,
+                id=uuid4(), actor_id=await ensure_actor(session, actor),
                 file_extraction_id=extraction_id, page_id=page.id,
                 decision="mark_blank", reason=reason,
             ))
@@ -132,6 +124,10 @@ class LegalExtractionRepository:
             source = await session.get(LegalFile, job.target_file_id)
             if source is None:
                 raise RuntimeError("An extraction job has no registered PDF.")
+            saved_manifest = (job.payload or {}).get("review_manifest")
+            if saved_manifest and config.review_manifest is None:
+                # The corrections are part of the extraction's identity.
+                config = replace(config, review_manifest=saved_manifest)
             attempt_number = (await session.scalar(
                 select(func.coalesce(func.max(JobAttempt.attempt_number), 0))
                 .where(JobAttempt.job_id == job.id)
@@ -159,6 +155,7 @@ class LegalExtractionRepository:
                 job_id=job.id, attempt_id=attempt.id, extraction_id=extraction.id,
                 file_id=source.id, object_key=source.object_key,
                 sha256=source.sha256, page_count=source.page_count,
+                review_manifest=config.review_manifest,
             )
 
     async def save_page(

@@ -16,13 +16,15 @@ from app.core.config import get_settings
 from app.db.session import Database
 from app.repositories.legal_structure_repository import LegalStructureRepository
 from app.services.legal_structure import parse_structure
+from app.corpus.jobs import retry_transient
 from app.workers.runner import run_jobs, run_until_stopped
 
 
 logger = logging.getLogger(__name__)
 
 
-async def process_one(repo: LegalStructureRepository, *, lease_seconds: int = 900) -> bool:
+async def process_one(repo: LegalStructureRepository, *, lease_seconds: int = 900,
+                      max_attempts: int = 3) -> bool:
     claim = await repo.claim_next(worker_id=f"{socket.gethostname()}:{os.getpid()}",
                                   lease_seconds=lease_seconds)
     if claim is None:
@@ -40,6 +42,7 @@ async def process_one(repo: LegalStructureRepository, *, lease_seconds: int = 90
     except Exception as exc:
         logger.exception("Structure job %s failed", claim.job_id)
         await repo.fail(claim, str(exc))
+        await retry_transient(repo.db, claim.job_id, exc, max_attempts=max_attempts)
     return True
 
 

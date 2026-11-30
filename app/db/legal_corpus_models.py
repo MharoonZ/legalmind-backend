@@ -10,6 +10,7 @@ from decimal import Decimal
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     Computed,
     Date,
@@ -77,6 +78,7 @@ class Category(Base):
     slug: Mapped[str] = mapped_column(String(100), nullable=False)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     parent_id: Mapped[UUID | None] = mapped_column(ForeignKey("categories.id", ondelete="RESTRICT"))
+    description: Mapped[str | None] = mapped_column(Text)
 
 
 class LegalInstrument(Base):
@@ -115,6 +117,7 @@ class LegalVersion(Base):
         UniqueConstraint("id", "instrument_id", name="uq_legal_versions_id_instrument"),
         CheckConstraint("effective_to IS NULL OR effective_from IS NULL OR effective_to > effective_from", name="ck_legal_versions_effective_range"),
         CheckConstraint("applicability_status IN ('verified', 'unverified', 'unknown')", name="ck_legal_versions_applicability"),
+        CheckConstraint("pipeline_mode IN ('automatic', 'manual')", name="ck_legal_versions_pipeline_mode"),
     )
 
     id: Mapped[UUID] = _id_column()
@@ -127,6 +130,13 @@ class LegalVersion(Base):
     date_source: Mapped[str | None] = mapped_column(Text)
     notes: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    # Admin library (migration 20261201_24). "automatic" runs every stage that
+    # passes its checks; "manual" waits for an administrator between stages.
+    pipeline_mode: Mapped[str] = mapped_column(String(12), nullable=False, server_default="manual")
+    # False while the title was only guessed from the file; chunking waits for it.
+    metadata_confirmed: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    ingest_batch_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True))
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class LegalFile(Base):
@@ -526,8 +536,11 @@ class ProcessingJob(Base):
     __tablename__ = "processing_jobs"
     __table_args__ = (
         UniqueConstraint("task_type", "idempotency_key", name="uq_processing_jobs_type_idempotency"),
-        CheckConstraint("num_nonnulls(target_file_id, target_extraction_id, target_revision_id) = 1", name="ck_processing_jobs_one_target"),
-        CheckConstraint("task_type IN ('extract', 'structure', 'verify')", name="ck_processing_jobs_type"),
+        CheckConstraint(
+            "(task_type = 'publish' AND num_nonnulls(target_file_id, target_extraction_id, target_revision_id) = 0) OR "
+            "(task_type <> 'publish' AND num_nonnulls(target_file_id, target_extraction_id, target_revision_id) = 1)",
+            name="ck_processing_jobs_one_target"),
+        CheckConstraint("task_type IN ('extract', 'structure', 'verify', 'chunk', 'embed', 'publish')", name="ck_processing_jobs_type"),
         CheckConstraint("status IN ('queued', 'running', 'completed', 'failed', 'cancelled')", name="ck_processing_jobs_status"),
         CheckConstraint("progress_total IS NULL OR progress_total >= 0", name="ck_processing_jobs_total"),
         CheckConstraint("progress_done >= 0 AND (progress_total IS NULL OR progress_done <= progress_total)", name="ck_processing_jobs_progress"),
@@ -547,6 +560,8 @@ class ProcessingJob(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Stage input that is not a table row: reviewed page corrections, a publication manifest.
+    payload: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
 
 
 class JobAttempt(Base):
@@ -711,6 +726,15 @@ Index("ix_instrument_relations_to", InstrumentRelation.to_instrument_id)
 Index("ix_review_events_extraction", ReviewEvent.file_extraction_id)
 Index("ix_review_events_revision", ReviewEvent.corpus_revision_id)
 Index("ix_processing_jobs_status_lease", ProcessingJob.status, ProcessingJob.lease_until)
+# Admin library (migration 20261201_24).
+Index("ix_processing_jobs_type_status_created", ProcessingJob.task_type, ProcessingJob.status,
+      ProcessingJob.created_at)
+Index("ix_processing_jobs_target_revision", ProcessingJob.target_revision_id,
+      postgresql_where=text("target_revision_id IS NOT NULL"))
+Index("ix_processing_jobs_target_file", ProcessingJob.target_file_id,
+      postgresql_where=text("target_file_id IS NOT NULL"))
+Index("ix_legal_versions_ingest_batch", LegalVersion.ingest_batch_id,
+      postgresql_where=text("ingest_batch_id IS NOT NULL"))
 Index("ix_job_attempts_job_id", JobAttempt.job_id)
 Index("ix_chunk_sets_revision_id", ChunkSet.revision_id)
 Index("ix_legal_chunks_chunk_set_id", LegalChunk.chunk_set_id)

@@ -102,6 +102,21 @@ class Settings(BaseSettings):
     # How long a worker may hold a job before another worker may reclaim it.
     legal_worker_lease_seconds: int = Field(default=900, ge=30, le=86400)
 
+    # ------------------------------------------------ Admin legal library
+    # Where queued pipeline jobs run. "inline": a background thread of the API
+    # process (no extra process to start). "external": a separate
+    # `python -m app.corpus.worker --watch` process. "off": nothing runs here.
+    corpus_worker: Literal["inline", "external", "off"] = "inline"
+    corpus_worker_poll_seconds: float = Field(default=5, ge=0.5, le=300)
+    # Automatic mode approves a parsed law without a person only when the saved
+    # audit is clean. "warnings" tolerates warning-level findings, "strict"
+    # requires none at all, "off" always waits for an administrator.
+    corpus_auto_approve: Literal["warnings", "strict", "off"] = "warnings"
+    # Attempts per job before a transient failure (lost connection, timeout) is final.
+    corpus_job_max_attempts: int = Field(default=3, ge=1, le=10)
+    # Passages per encoder pass. Small batches keep /ask responsive on a CPU host.
+    corpus_embed_batch_size: int = Field(default=4, ge=1, le=64)
+
     # ------------------------------------------------- Retrieval (Phase B)
     # Search and /ask serve the active publication only.
     legal_search_enabled: bool = False

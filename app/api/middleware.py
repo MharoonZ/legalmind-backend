@@ -18,7 +18,7 @@ logger = logging.getLogger("app.access")
 
 _SAFE_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
 _LOCAL_PREFIXES = ("/local-admin", "/contracts")
-_UPLOAD_PREFIXES = ("/local-admin/legal/uploads", "/contracts")
+_UPLOAD_PREFIXES = ("/local-admin/legal/uploads", "/contracts", "/platform/admin/corpus/uploads")
 _JSON_LIMIT = 1024 * 1024
 
 

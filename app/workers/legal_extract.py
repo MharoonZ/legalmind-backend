@@ -31,13 +31,14 @@ from app.services.legal_extraction import (
     warning,
 )
 
+from app.corpus.jobs import retry_transient
 from app.workers.runner import run_jobs, run_until_stopped
 
 logger = logging.getLogger(__name__)
 
 
 async def process_one(repo: LegalExtractionRepository, *, upload_dir: str, config: ExtractionConfig,
-                      lease_seconds: int = 900) -> bool:
+                      lease_seconds: int = 900, max_attempts: int = 3) -> bool:
     """Return False when there was no queued/expired job to claim."""
     manifest = config.review_manifest or {}
     target_hash = manifest.get("source_sha256") if manifest else None
@@ -50,6 +51,7 @@ async def process_one(repo: LegalExtractionRepository, *, upload_dir: str, confi
     )
     if claim is None:
         return False
+    manifest = manifest or claim.review_manifest or {}
     logger.info("Extracting file %s (%d pages), job %s", claim.file_id, claim.page_count, claim.job_id)
     digest = hashlib.sha256()
     try:
@@ -99,6 +101,7 @@ async def process_one(repo: LegalExtractionRepository, *, upload_dir: str, confi
     except Exception as exc:
         logger.exception("Extraction job %s failed", claim.job_id)
         await repo.fail(claim, str(exc))
+        await retry_transient(repo.db, claim.job_id, exc, max_attempts=max_attempts)
     return True
 
 

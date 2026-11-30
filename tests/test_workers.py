@@ -46,13 +46,16 @@ def test_watch_mode_survives_transient_failures_with_backoff():
 
 
 class FakeExtractionRepo:
+    db = None       # only reached to re-queue a transient failure, which these are not
+
     def __init__(self):
         self.failed, self.lease = None, None
 
     async def claim_next(self, *, worker_id, config, expected_sha256=None, lease_seconds=3600):
         self.lease = lease_seconds
         return SimpleNamespace(job_id=uuid4(), file_id=uuid4(), extraction_id=uuid4(), attempt_id=uuid4(),
-                               object_key="aa/missing.pdf", sha256="a" * 64, page_count=1)
+                               object_key="aa/missing.pdf", sha256="a" * 64, page_count=1,
+                               review_manifest=None)
 
     async def fail(self, claim, message):
         self.failed = message

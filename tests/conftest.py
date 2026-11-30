@@ -16,6 +16,7 @@ os.environ["LEGAL_INGEST_ENABLED"] = "false"
 os.environ["API_KEYS"] = ""
 os.environ["RATE_LIMIT_PER_MINUTE"] = "0"
 os.environ["PUBLICATION_CACHE_DIR"] = ""
+os.environ["CORPUS_WORKER"] = "off"
 
 from datetime import UTC, datetime  # noqa: E402
 

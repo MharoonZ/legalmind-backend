@@ -56,6 +56,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             services.start_warmup()
         if not services.generator.configured:
             logger.warning("No answer-model API key is configured; /ask will return 503 until one is set.")
+    # Legal-library jobs (extraction through publication) run beside the API by default.
+    app.state.corpus_worker = None
+    if settings.corpus_worker == "inline":
+        from app.corpus.worker import InlineWorker
+
+        async def refresh_index() -> None:
+            if app.state.services is not None:
+                await app.state.services.index.refresh()
+
+        app.state.corpus_worker = InlineWorker(settings, refresh_index=refresh_index)
+        app.state.corpus_worker.start()
     if settings.is_production and not settings.api_key_set:
         logger.warning("API_KEYS is empty: /ask and /search/legal are open to any caller.")
 
@@ -63,6 +74,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        if app.state.corpus_worker:
+            await app.state.corpus_worker.stop()
         if app.state.title_worker:
             await app.state.title_worker.stop()
         await app.state.mail_worker.stop()

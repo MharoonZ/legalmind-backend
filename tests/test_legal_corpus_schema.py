@@ -36,7 +36,7 @@ def _migration_schema(monkeypatch):
     def create_table(name, *elements):
         return sa.Table(name, metadata, *elements)
 
-    def create_index(name, table, columns):
+    def create_index(name, table, columns, **_):
         indexes.add((name, table, tuple(columns)))
 
     def add_column(table, column):
@@ -62,6 +62,7 @@ def _migration_schema(monkeypatch):
         "20261008_09_page_table_regions.py",
         "20261008_10_provision_source_status.py",
         "20261008_11_deleted_source_status.py",
+        "20261201_24_corpus_admin.py",
     ):
         path = Path(__file__).resolve().parents[1] / "alembic" / "versions" / filename
         spec = spec_from_file_location(filename.removesuffix(".py"), path)

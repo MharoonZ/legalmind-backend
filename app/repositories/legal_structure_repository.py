@@ -7,10 +7,9 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 from sqlalchemy import and_, case, func, insert, or_, select
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.db.legal_corpus_models import (
-    AppUser, CorpusRevision, FileBlock, FileExtraction, FilePage, JobAttempt,
+    CorpusRevision, FileBlock, FileExtraction, FilePage, JobAttempt,
     InstrumentRelationCandidate, LegalFile, LegalFileAssignment, LegalInstrument, LegalVersion,
     ProcessingJob, Provision, ProvisionReference, ProvisionSpan,
     ReviewEvent, RevisionBlockCoverage, RevisionSource, SourceNoteMarkerLink,
@@ -20,6 +19,7 @@ from app.services.legal_structure import (
     NORMALIZER_VERSION, PARSER_VERSION, ParsedStructure, SourceBlock,
     SourceDocument, SourcePage,
 )
+from app.services.legal_actor import LOCAL_APPROVER, Actor, ensure_actor
 from app.services.legal_extraction import sha256_text
 from app.services.legal_audit import source_page_review_findings, structure_findings
 from app.services.legal_relationships import extract_relation_candidates, normalize_title
@@ -124,7 +124,8 @@ class LegalStructureRepository:
             }
 
     async def approve(self, revision_id: UUID, *, expected_content_sha256: str,
-                      reason: str, acknowledge_findings: bool) -> dict | None:
+                      reason: str, acknowledge_findings: bool,
+                      actor: Actor = LOCAL_APPROVER) -> dict | None:
         """Record an explicit local indexing decision; retain all audit exceptions."""
         reason = reason.strip()
         if len(reason) < 10 or len(reason) > 2000:
@@ -156,25 +157,19 @@ class LegalStructureRepository:
             if (revision.review_state != "draft" or revision.revision_number != latest_number
                     or revision.content_sha256 != expected_content_sha256):
                 raise StructureConflict("Draft changed or a newer revision exists; refresh first.")
-            await session.execute(pg_insert(AppUser).values(
-                id=uuid4(), auth_provider="local_development",
-                auth_subject="unauthenticated_corpus_approval",
-                display_name="Local corpus approver (identity not verified)", role="user",
-            ).on_conflict_do_nothing(index_elements=["auth_provider", "auth_subject"]))
-            actor = (await session.execute(select(AppUser).where(
-                AppUser.auth_provider == "local_development",
-                AppUser.auth_subject == "unauthenticated_corpus_approval",
-            ))).scalar_one()
+            actor_id = await ensure_actor(session, actor)
             exceptions = sorted({item["code"] for item in check["findings"]})
-            decision_reason = (f"Local Phase B indexing approval; reviewer identity not verified. "
+            opening = (f"Approved by {actor.display_name}." if actor.verified
+                       else "Local Phase B indexing approval; reviewer identity not verified.")
+            decision_reason = (f"{opening} "
                                f"Reason: {reason} Exceptions acknowledged: "
                                f"{', '.join(exceptions) or 'none'}; "
                                f"pages needing review: {len(check['page_review'])}.")
             revision.review_state = "approved"
-            revision.approved_by = actor.id
+            revision.approved_by = actor_id
             revision.approved_at = now
             session.add(ReviewEvent(
-                id=uuid4(), actor_id=actor.id, corpus_revision_id=revision_id,
+                id=uuid4(), actor_id=actor_id, corpus_revision_id=revision_id,
                 decision="approve", reason=decision_reason,
             ))
         return {"revision_id": revision_id, "review_state": "approved",

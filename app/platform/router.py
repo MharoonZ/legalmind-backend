@@ -6,6 +6,7 @@ from app.platform import (
     auth,
     cases,
     chats,
+    corpus,
     dashboard,
     hiring,
     marketplace,
@@ -32,7 +33,7 @@ async def platform_limit(request: Request, db: DB):
 
 router = APIRouter(prefix="/platform", dependencies=[Depends(csrf), Depends(platform_limit)])
 # multiparty before agreements: /agreements/multi-party must not match /agreements/{identifier}.
-for child in (auth, chats, marketplace, multiparty, agreements, cases, admin, hiring, dashboard):
+for child in (auth, chats, marketplace, multiparty, agreements, cases, admin, corpus, hiring, dashboard):
     router.include_router(child.router)
 router.include_router(http_router)
 router.include_router(recovery.router)
