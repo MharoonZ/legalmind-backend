@@ -8,6 +8,8 @@ uploads generated PDFs and publishes them, so never point it at real data.
         pytest tests/test_corpus_pipeline_postgres.py
 
 The encoder is replaced by a deterministic stand-in, so no model is needed.
+Stop any API or library worker that uses the same database first: the tests
+expect to be the only worker claiming jobs.
 """
 import asyncio
 import hashlib
