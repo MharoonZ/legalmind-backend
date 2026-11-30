@@ -289,3 +289,19 @@ async def awaiting_automation(session, *, limit: int = 50) -> list[dict]:
            OR (state = 'embeddings:queued' AND embed_job_status IS DISTINCT FROM 'queued')
         ORDER BY created_at LIMIT :limit"""), {**parameters, "limit": limit})).mappings().all()
     return [_document(row) for row in rows]
+
+
+async def batches(session, *, limit: int = 6) -> list[dict]:
+    """Progress of the most recent bulk uploads."""
+    parameters = await _parameters(session)
+    rows = (await session.execute(text(f"""
+        SELECT ingest_batch_id AS id, count(*) AS documents, min(created_at) AS created_at,
+               count(*) FILTER (WHERE status IN ('ready', 'published')) AS finished,
+               count(*) FILTER (WHERE status IN ('queued', 'processing')) AS moving,
+               count(*) FILTER (WHERE status = 'needs_review') AS needs_review,
+               count(*) FILTER (WHERE status = 'failed') AS failed
+        FROM ({_DOCUMENTS}) documents
+        WHERE ingest_batch_id IS NOT NULL AND status <> 'archived'
+        GROUP BY ingest_batch_id ORDER BY min(created_at) DESC LIMIT :limit"""),
+        {**parameters, "limit": limit})).mappings().all()
+    return [dict(row) for row in rows]

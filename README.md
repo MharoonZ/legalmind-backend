@@ -136,6 +136,15 @@ common ones are listed with comments in `.env.example`.
 
 ## Building the collection
 
+**From the admin portal (recommended).** Sign in as an administrator and open
+*Legal library*. Upload one PDF or many, choose automatic or manual review, and
+publish from the same screen; the worker that runs each stage starts with the
+API. Apply the migrations first (`alembic upgrade head`). Details, settings and
+operating notes are in [docs/LEGAL_LIBRARY.md](docs/LEGAL_LIBRARY.md).
+
+**From the command line.** The scripts below still work and write the same
+records.
+
 Run these from the repository root with the virtual environment active. The
 ingestion routes exist only when `ENVIRONMENT=development` and
 `LEGAL_INGEST_ENABLED=true`, and only answer requests from the same machine.

@@ -48,6 +48,10 @@ These routes are local administration tools. They are mounted only when
 middleware rejects any caller that is not on the same machine before the
 request body is read.
 
+Day-to-day ingestion no longer needs these local tools or the command line:
+signed-in administrators run every stage from the web portal. See
+[LEGAL_LIBRARY.md](LEGAL_LIBRARY.md).
+
 ## Phase B: indexing (`app/services/legal_chunking.py`, `app/embeddings`, `scripts/pipeline`)
 
 | Stage | Code | Notes |

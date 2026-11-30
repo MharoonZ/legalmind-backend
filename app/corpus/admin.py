@@ -764,10 +764,7 @@ async def overview(database: Database, *, worker: dict) -> dict:
             CorpusPublication.status == "active"))).first()
         recent = await list_jobs(session, status=None, task_type=None, limit=12, offset=0)
         failures = await list_jobs(session, status="failed", task_type=None, limit=8, offset=0)
-        batches = (await session.execute(text("""
-            SELECT ingest_batch_id AS id, count(*) AS documents, min(created_at) AS created_at
-            FROM legal_versions WHERE ingest_batch_id IS NOT NULL
-            GROUP BY 1 ORDER BY min(created_at) DESC LIMIT 6"""))).mappings().all()
+        batches = await state.batches(session)
         last_heartbeat = await session.scalar(text("SELECT max(heartbeat_at) FROM job_attempts"))
     queued = [row for row in queue if row["status"] == "queued"]
     return {
@@ -778,7 +775,7 @@ async def overview(database: Database, *, worker: dict) -> dict:
         "active_publication": {"id": active.id, "name": active.name, "chunk_count": active.chunk_count,
                                "law_count": len(active.validation_report.get("items", [])),
                                "activated_at": active.activated_at} if active else None,
-        "recent": recent, "failures": failures, "batches": [dict(row) for row in batches],
+        "recent": recent, "failures": failures, "batches": batches,
     }
 
 
