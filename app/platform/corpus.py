@@ -289,11 +289,20 @@ async def discard_corrections(file_id: UUID, request: Request, user: Admin):
 # ------------------------------------------------------------------ structure
 @router.get("/revisions/{revision_id}")
 async def revision(revision_id: UUID, request: Request, user: Admin):
-    repository = LegalStructureRepository(_database(request))
-    summary = await repository.overview(revision_id)
+    """The parsed provisions. The audit is a separate, slower read: see ``revision_check``."""
+    summary = await LegalStructureRepository(_database(request)).overview(revision_id)
     if summary is None:
         raise HTTPException(404, "Revision not found.")
-    return {**summary, "check": await repository.approval_check(revision_id)}
+    return summary
+
+
+@router.get("/revisions/{revision_id}/check")
+async def revision_check(revision_id: UUID, request: Request, user: Admin):
+    """Audit findings and whether the revision may be approved."""
+    result = await LegalStructureRepository(_database(request)).approval_check(revision_id)
+    if result is None:
+        raise HTTPException(404, "Revision not found.")
+    return result
 
 
 @router.get("/revisions/{revision_id}/provisions/{provision_id}")

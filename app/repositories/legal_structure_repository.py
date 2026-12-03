@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
@@ -47,11 +48,32 @@ class LegalStructureRepository:
 
     async def approval_check(self, revision_id: UUID) -> dict | None:
         """Inspect the *persisted* revision before a local Phase B handoff decision."""
-        audit = await self.audit(revision_id)
-        if audit is None:
+        audit, result = await asyncio.gather(self.audit(revision_id), self._approval_facts(revision_id))
+        if audit is None or result is None:
             return None
+        blockers = result["hard_blockers"]
+        if not audit["provision_count"] or not audit["span_count"]:
+            blockers.append("Revision has no structured provisions or source spans.")
+        integrity_codes = {"missing_source_span", "span_text_mismatch", "uncovered_provision_text"}
+        if any(item["code"] in integrity_codes for item in audit["findings"]):
+            blockers.append("Exact source-text provenance failed the persisted audit.")
+        if (audit["coverage_counts"].get("partial", 0)
+                or audit["coverage_counts"].get("unmapped", 0)):
+            blockers.append("Some saved source blocks are partial or unmapped.")
+        return {
+            **result, "provision_count": audit["provision_count"], "span_count": audit["span_count"],
+            "findings": audit["findings"],
+            "error_count": sum(item["severity"] == "error" for item in audit["findings"]),
+            "warning_count": sum(item["severity"] != "error" for item in audit["findings"]),
+            "can_approve": not blockers,
+        }
+
+    async def _approval_facts(self, revision_id: UUID) -> dict | None:
+        """Everything the approval decision needs that the audit does not already read."""
         async with self.db.session() as session:
             revision = await session.get(CorpusRevision, revision_id)
+            if revision is None:
+                return None
             latest_number = await session.scalar(select(func.max(CorpusRevision.revision_number)).where(
                 CorpusRevision.legal_version_id == revision.legal_version_id
             ))
@@ -90,8 +112,6 @@ class LegalStructureRepository:
                 blockers.append("Revision has no completed content hash.")
             if not sources:
                 blockers.append("Revision has no selected source extraction.")
-            if not audit["provision_count"] or not audit["span_count"]:
-                blockers.append("Revision has no structured provisions or source spans.")
             expected_pages = (await session.execute(select(RevisionSource.extraction_id, LegalFile.page_count)
                 .join(LegalFile, LegalFile.id == RevisionSource.file_id)
                 .where(RevisionSource.revision_id == revision_id))).all()
@@ -102,12 +122,6 @@ class LegalStructureRepository:
                 if page_counts.get(extraction_id, 0) != expected:
                     blockers.append("A selected extraction is missing physical page rows.")
                     break
-            integrity_codes = {"missing_source_span", "span_text_mismatch", "uncovered_provision_text"}
-            if any(item["code"] in integrity_codes for item in audit["findings"]):
-                blockers.append("Exact source-text provenance failed the persisted audit.")
-            if (audit["coverage_counts"].get("partial", 0)
-                    or audit["coverage_counts"].get("unmapped", 0)):
-                blockers.append("Some saved source blocks are partial or unmapped.")
             return {
                 "revision_id": revision.id, "legal_version_id": revision.legal_version_id,
                 "revision_number": revision.revision_number,
@@ -115,12 +129,8 @@ class LegalStructureRepository:
                 "content_sha256": revision.content_sha256,
                 "job_status": job.status if job else None,
                 "is_latest": revision.revision_number == latest_number,
-                "source_count": len(sources), "provision_count": audit["provision_count"],
-                "span_count": audit["span_count"], "page_review": page_review,
-                "findings": audit["findings"],
-                "error_count": sum(item["severity"] == "error" for item in audit["findings"]),
-                "warning_count": sum(item["severity"] != "error" for item in audit["findings"]),
-                "hard_blockers": blockers, "can_approve": not blockers,
+                "source_count": len(sources), "page_review": page_review,
+                "hard_blockers": blockers,
             }
 
     async def approve(self, revision_id: UUID, *, expected_content_sha256: str,
@@ -637,11 +647,15 @@ class LegalStructureRepository:
 
     async def overview(self, revision_id: UUID) -> dict | None:
         async with self.db.session() as session:
-            revision = await session.get(CorpusRevision, revision_id)
-            if revision is None:
+            # One joined read instead of three: each statement is a network round trip.
+            row = (await session.execute(
+                select(CorpusRevision, LegalVersion, LegalInstrument)
+                .join(LegalVersion, LegalVersion.id == CorpusRevision.legal_version_id)
+                .join(LegalInstrument, LegalInstrument.id == LegalVersion.instrument_id)
+                .where(CorpusRevision.id == revision_id))).one_or_none()
+            if row is None:
                 return None
-            version = await session.get(LegalVersion, revision.legal_version_id)
-            instrument = await session.get(LegalInstrument, version.instrument_id)
+            revision, version, instrument = row
             job = (await session.execute(select(ProcessingJob).where(
                 ProcessingJob.task_type == "structure",
                 ProcessingJob.target_revision_id == revision_id,
@@ -814,73 +828,90 @@ class LegalStructureRepository:
                     for decision, page, block, extraction in rows]
 
     async def audit(self, revision_id: UUID) -> dict | None:
-        """Check persisted text and source mappings, never the parser's in-memory result."""
-        async with self.db.session() as session:
-            revision = await session.get(CorpusRevision, revision_id)
-            if revision is None:
-                return None
-            instrument_type = await session.scalar(
-                select(LegalInstrument.instrument_type)
-                .join(LegalVersion, LegalVersion.instrument_id == LegalInstrument.id)
-                .where(LegalVersion.id == revision.legal_version_id)
-            )
-            nodes = (await session.execute(select(Provision).where(
-                Provision.revision_id == revision_id).order_by(Provision.ordinal)
-            )).scalars().all()
-            span_rows = (await session.execute(
-                select(ProvisionSpan, FileBlock)
-                .join(FileBlock, FileBlock.id == ProvisionSpan.block_id)
-                .where(ProvisionSpan.revision_id == revision_id)
-            )).all()
-            sources = (await session.execute(select(RevisionSource).where(
-                RevisionSource.revision_id == revision_id
-            ))).scalars().all()
-            primary_ids = [source.extraction_id for source in sources
-                           if source.source_role == "primary"]
-            source_ids = primary_ids or [source.extraction_id for source in sources]
-            source_blocks = (await session.execute(
-                select(FileBlock.id, FileBlock.page_id, FileBlock.extraction_id,
-                       FileBlock.block_kind, FileBlock.normalized_text,
-                       FilePage.page_index)
-                .join(FilePage, FilePage.id == FileBlock.page_id)
-                .where(FileBlock.extraction_id.in_(source_ids))
-            )).all() if source_ids else []
-            source_pages = (await session.execute(
-                select(FilePage.id, LegalFile.original_filename, FilePage.page_index,
-                       FilePage.outcome, FilePage.warnings,
-                       FilePage.table_regions)
-                .join(FileExtraction, FileExtraction.id == FilePage.extraction_id)
-                .join(LegalFile, LegalFile.id == FileExtraction.file_id)
-                .where(FilePage.extraction_id.in_(source_ids))
-            )).all() if source_ids else []
-            review_events = (await session.execute(select(ReviewEvent).where(
-                ReviewEvent.file_extraction_id.in_(source_ids),
-                ReviewEvent.page_id.is_not(None),
-            ).order_by(ReviewEvent.created_at.desc(), ReviewEvent.id.desc()))).scalars().all() if source_ids else []
-            latest_review = {}
-            for event in review_events:
-                latest_review.setdefault(event.page_id, event)
-            note_links = (await session.execute(select(SourceNoteMarkerLink).where(
-                SourceNoteMarkerLink.revision_id == revision_id,
-            ))).scalars().all()
-            counts = dict((await session.execute(
-                select(RevisionBlockCoverage.status, func.count(RevisionBlockCoverage.id))
-                .where(RevisionBlockCoverage.revision_id == revision_id)
-                .group_by(RevisionBlockCoverage.status)
-            )).all())
-            findings = structure_findings(
-                nodes, span_rows, source_blocks=source_blocks,
-                instrument_type=instrument_type, note_links=note_links,
-            )
-            findings.extend(source_page_review_findings(source_pages, latest_review))
-            uncovered = counts.get("unmapped", 0) + counts.get("partial", 0)
-            if uncovered:
-                findings.append({"code": "source_blocks_need_review", "severity": "warning",
-                                 "message": f"{uncovered} source blocks are partial or unmapped; inspect their full saved text.",
-                                 "provision_id": None, "reference_path": None})
-            return {"revision_id": revision_id, "provision_count": len(nodes),
-                    "span_count": len(span_rows), "coverage_counts": counts,
-                    "findings": findings}
+        """Check persisted text and source mappings, never the parser's in-memory result.
+
+        The structure and its sources are read on two connections at once: on a
+        distant database each statement costs a network round trip, and ten in a
+        row made this the slowest read of the review screens.
+        """
+        async def structure():
+            async with self.db.session() as session:
+                revision = await session.get(CorpusRevision, revision_id)
+                if revision is None:
+                    return None
+                instrument_type = await session.scalar(
+                    select(LegalInstrument.instrument_type)
+                    .join(LegalVersion, LegalVersion.instrument_id == LegalInstrument.id)
+                    .where(LegalVersion.id == revision.legal_version_id)
+                )
+                nodes = (await session.execute(select(Provision).where(
+                    Provision.revision_id == revision_id).order_by(Provision.ordinal)
+                )).scalars().all()
+                span_rows = (await session.execute(
+                    select(ProvisionSpan, FileBlock)
+                    .join(FileBlock, FileBlock.id == ProvisionSpan.block_id)
+                    .where(ProvisionSpan.revision_id == revision_id)
+                )).all()
+                note_links = (await session.execute(select(SourceNoteMarkerLink).where(
+                    SourceNoteMarkerLink.revision_id == revision_id,
+                ))).scalars().all()
+                return instrument_type, nodes, span_rows, note_links
+
+        async def sources():
+            async with self.db.session() as session:
+                rows = (await session.execute(select(RevisionSource).where(
+                    RevisionSource.revision_id == revision_id
+                ))).scalars().all()
+                primary_ids = [source.extraction_id for source in rows
+                               if source.source_role == "primary"]
+                source_ids = primary_ids or [source.extraction_id for source in rows]
+                source_blocks = (await session.execute(
+                    select(FileBlock.id, FileBlock.page_id, FileBlock.extraction_id,
+                           FileBlock.block_kind, FileBlock.normalized_text,
+                           FilePage.page_index)
+                    .join(FilePage, FilePage.id == FileBlock.page_id)
+                    .where(FileBlock.extraction_id.in_(source_ids))
+                )).all() if source_ids else []
+                source_pages = (await session.execute(
+                    select(FilePage.id, LegalFile.original_filename, FilePage.page_index,
+                           FilePage.outcome, FilePage.warnings,
+                           FilePage.table_regions)
+                    .join(FileExtraction, FileExtraction.id == FilePage.extraction_id)
+                    .join(LegalFile, LegalFile.id == FileExtraction.file_id)
+                    .where(FilePage.extraction_id.in_(source_ids))
+                )).all() if source_ids else []
+                review_events = (await session.execute(select(ReviewEvent).where(
+                    ReviewEvent.file_extraction_id.in_(source_ids),
+                    ReviewEvent.page_id.is_not(None),
+                ).order_by(ReviewEvent.created_at.desc(), ReviewEvent.id.desc()))).scalars().all() if source_ids else []
+                counts = dict((await session.execute(
+                    select(RevisionBlockCoverage.status, func.count(RevisionBlockCoverage.id))
+                    .where(RevisionBlockCoverage.revision_id == revision_id)
+                    .group_by(RevisionBlockCoverage.status)
+                )).all())
+                return source_blocks, source_pages, review_events, counts
+
+        parsed, source_side = await asyncio.gather(structure(), sources())
+        if parsed is None:
+            return None
+        instrument_type, nodes, span_rows, note_links = parsed
+        source_blocks, source_pages, review_events, counts = source_side
+        latest_review = {}
+        for event in review_events:
+            latest_review.setdefault(event.page_id, event)
+        findings = structure_findings(
+            nodes, span_rows, source_blocks=source_blocks,
+            instrument_type=instrument_type, note_links=note_links,
+        )
+        findings.extend(source_page_review_findings(source_pages, latest_review))
+        uncovered = counts.get("unmapped", 0) + counts.get("partial", 0)
+        if uncovered:
+            findings.append({"code": "source_blocks_need_review", "severity": "warning",
+                             "message": f"{uncovered} source blocks are partial or unmapped; inspect their full saved text.",
+                             "provision_id": None, "reference_path": None})
+        return {"revision_id": revision_id, "provision_count": len(nodes),
+                "span_count": len(span_rows), "coverage_counts": counts,
+                "findings": findings}
 
     async def page_audit(self, revision_id: UUID, extraction_id: UUID, page_index: int) -> dict | None:
         """Show exactly which saved page blocks supplied which saved provisions."""
