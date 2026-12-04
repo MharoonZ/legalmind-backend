@@ -18,7 +18,7 @@ from app.services.legal_status import (
     LEGAL_KINDS, direct_source_status, is_star_only, linked_note_status,
 )
 
-PARSER_VERSION = "legal-structure-v13"
+PARSER_VERSION = "legal-structure-v14"
 NORMALIZER_VERSION = "legal-pages-v1"
 
 
@@ -167,8 +167,19 @@ _COMBINED_SECTION = re.compile(r"^(\d+[A-Z]*)[ \t]+and[ \t]+(\d+[A-Z]*)\.[ \t]+"
 _EXPLICIT_SECTION = re.compile(rf"^(?:Section|Sec\.)[ \t]+({_LEGAL_LABEL})(?:[.:][ \t]+|[ \t]+[-–—][ \t]+)", re.IGNORECASE)
 _EXPLICIT_RULE = re.compile(r"^Rule[ \t]+(\d+[A-Za-z]*(?:\([A-Za-z0-9]+\))*)[. :\-–—][ \t]*", re.IGNORECASE)
 _EXPLICIT_ARTICLE = re.compile(r"^Article[ \t]+(\d+[A-Za-z]*(?:\([A-Za-z0-9]+\))*)[. :\-–—][ \t]*", re.IGNORECASE)
-_PART = re.compile(r"^PART[ \t]+([IVXLCDM]+|\d+[A-Za-z]*)\b", re.IGNORECASE)
-_CHAPTER = re.compile(r"^CHAPTER(?:[ \t]+|[-–—])([IVXLCDM]+|\d+[A-Za-z]*)\b", re.IGNORECASE)
+# Codes number their chapters within parts ("CHAPTER 6.2"), so a division
+# number may carry decimal levels; the trailing full stop of "CHAPTER 5.4." is not one.
+_DIVISION_LABEL = r"[IVXLCDM]+|\d+(?:\.\d+)*[A-Za-z]*"
+_PART = re.compile(rf"^PART[ \t]+({_DIVISION_LABEL})\b", re.IGNORECASE)
+_CHAPTER = re.compile(rf"^CHAPTER(?:[ \t]+|[-–—])({_DIVISION_LABEL})\b", re.IGNORECASE)
+# What follows the number when "Chapter 2.2" or "Part IV" is being cited inside
+# a sentence rather than printed as a heading: only list punctuation
+# ("Chapter 5.3;", "Part VI; and"), or prose ("Part III except those areas",
+# "Chapter 6.2 of the Code;").
+_DIVISION_CITED = re.compile(
+    r"^[ \t]*(?:[;:,][ \t]*(?:and|or)?[ \t]*$|\.[ \t]*$|(?:of|to|in|and|or|except|other than|shall|is|are|as|read with)\b)",
+    re.IGNORECASE)
+_BARE_LIST_MARKER = re.compile(r"(?:^|\n)[ \t]*\((?:\d{1,3}|[a-z]{1,4}|[A-Z])\)[ \t]*$")
 _SCHEDULE = re.compile(
     r"^\[?(?:THE[ \t]+)?(?:(FIRST|SECOND|THIRD|FOURTH|FIFTH|[IVXLCDM]+)[ \t]+SCHEDULE"
     r"|SCHEDULE[ \t]+([IVXLCDM]+|\d+[A-Za-z]*))\b", re.IGNORECASE,
@@ -475,6 +486,31 @@ def _is_wrapped_named_reference(block: SourceBlock, position: int,
     if not preceding and previous is not None:
         preceding = previous.own_text.rstrip()
     return bool(_OPEN_SENTENCE.search(preceding[-60:]))
+
+
+def _is_division_reference(block: SourceBlock, start: int, end: int,
+                           previous: DraftNode | None) -> bool:
+    """A "Chapter 2.2" / "Part IV" line that finishes a sentence instead of opening a division.
+
+    A wrapped cross-reference at the start of a line looks exactly like a
+    heading. Taking it for one closes the section in progress and leaves the
+    rest of its clauses without a parent, so the line must also read like a
+    heading and must not follow an unfinished sentence or an empty list item.
+    """
+    line = block.text[start:end].lstrip(" \t")
+    match = _PART.match(line) or _CHAPTER.match(line)
+    if match is None:
+        return False
+    remainder = line[match.end():].split("\n", 1)[0]
+    preceding = block.text[:start].rstrip()
+    if not preceding and previous is not None:
+        preceding = previous.own_text.rstrip()
+    after_open_sentence = bool(_OPEN_SENTENCE.search(preceding[-60:]) or _BARE_LIST_MARKER.search(preceding[-12:]))
+    if _DIVISION_CITED.match(remainder):
+        # "CHAPTER 5.4." above its title is a heading; the same words after
+        # "...referred to in" are the end of that sentence.
+        return after_open_sentence or not re.fullmatch(r"[ \t]*\.[ \t]*", remainder)
+    return after_open_sentence and not line[:match.start(1)].isupper()
 
 
 def _continues_list(previous: str | None, incoming: str | None) -> bool:
@@ -788,9 +824,8 @@ def parse_structure(documents: list[SourceDocument]) -> ParsedStructure:
                         append(current, block, start, end)
                         flag("wrapped_reference_not_child", "A line-wrapped reference to a Schedule, Rule or Article was retained as prose.", block=block)
                         continue
-                    if (kind in {"chapter", "part"} and heading
-                            and re.match(r"^of\b", heading, re.IGNORECASE)
-                            and current is not None):
+                    if (kind in {"chapter", "part"} and current is not None
+                            and _is_division_reference(block, start, end, current)):
                         append(current, block, start, end)
                         flag("division_reference_not_heading",
                              "A division reference to another law was retained as prose.", block=block)

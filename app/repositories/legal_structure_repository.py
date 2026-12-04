@@ -22,7 +22,9 @@ from app.services.legal_structure import (
 )
 from app.services.legal_actor import LOCAL_APPROVER, Actor, ensure_actor
 from app.services.legal_extraction import sha256_text
-from app.services.legal_audit import source_page_review_findings, structure_findings
+from app.services.legal_audit import (
+    source_page_review_findings, structure_findings, unrooted_provision_findings,
+)
 from app.services.legal_relationships import extract_relation_candidates, normalize_title
 
 
@@ -57,6 +59,10 @@ class LegalStructureRepository:
         integrity_codes = {"missing_source_span", "span_text_mismatch", "uncovered_provision_text"}
         if any(item["code"] in integrity_codes for item in audit["findings"]):
             blockers.append("Exact source-text provenance failed the persisted audit.")
+        outside = sum(item["code"] == "provision_outside_section" for item in audit["findings"])
+        if outside:
+            blockers.append(f"{outside} clause(s) are not inside any section and could not be chunked; "
+                            "correct the source page or rebuild the structure.")
         if (audit["coverage_counts"].get("partial", 0)
                 or audit["coverage_counts"].get("unmapped", 0)):
             blockers.append("Some saved source blocks are partial or unmapped.")
@@ -903,6 +909,7 @@ class LegalStructureRepository:
             nodes, span_rows, source_blocks=source_blocks,
             instrument_type=instrument_type, note_links=note_links,
         )
+        findings.extend(unrooted_provision_findings(nodes))
         findings.extend(source_page_review_findings(source_pages, latest_review))
         uncovered = counts.get("unmapped", 0) + counts.get("partial", 0)
         if uncovered:

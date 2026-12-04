@@ -215,7 +215,9 @@ def allowed_actions(document: dict) -> list[str]:
             actions += ["approve_structure", "reject_structure", "rebuild_structure", "reextract"]
     elif stage == "chunks":
         if status == "failed":
-            actions.append("retry")
+            # When the structure itself cannot be chunked, a retry repeats the failure:
+            # the remedy is a new revision.
+            actions += ["retry", "rebuild_structure", "reextract"]
         if status == "needs_review":
             if not document["metadata_confirmed"]:
                 actions.append("confirm_metadata")

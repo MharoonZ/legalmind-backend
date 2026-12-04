@@ -76,3 +76,37 @@ def test_only_infrastructure_failures_are_retried_automatically():
     assert is_transient(ConnectionResetError())
     assert is_transient(OperationalError("select 1", {}, Exception("connection lost")))
     assert not is_transient(ValueError("The registered page count differs from the stored PDF."))
+
+
+def test_a_failed_chunk_stage_offers_a_new_structure():
+    # A structure that cannot be chunked fails the same way on every retry.
+    actions = allowed_actions(document("chunks", "failed"))
+    assert {"retry", "rebuild_structure", "reextract"} <= set(actions)
+
+
+def test_clauses_outside_any_section_are_audit_errors():
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from app.services.legal_audit import unrooted_provision_findings
+
+    order = iter(range(1, 100))
+
+    def node(kind, label, parent=None, text="text", status=None):
+        return SimpleNamespace(id=uuid4(), parent_id=parent.id if parent else None, kind=kind, label=label,
+                               own_text=text, source_status=status, ordinal=next(order),
+                               reference_path=f"{kind}:{label}")
+
+    chapter = node("chapter", "1.3")
+    section = node("section", "5", chapter)
+    inside = node("paragraph", "zz", section)
+    orphan = node("paragraph", "aaa")                      # followed a line mistaken for a heading
+    child = node("paragraph", "i", orphan)
+    header = node("other", None, text="24 The Punjab Laws")
+    under_header = node("paragraph", "a", header)          # deliberately left out of chunks
+    repealed = node("subsection", "2", status="repealed")
+    empty = node("paragraph", "b", text="  ")
+    findings = unrooted_provision_findings(
+        [chapter, section, inside, orphan, child, header, under_header, repealed, empty])
+    assert [item["reference_path"] for item in findings] == ["paragraph:aaa", "paragraph:i"]
+    assert all(item["severity"] == "error" and item["code"] == "provision_outside_section" for item in findings)

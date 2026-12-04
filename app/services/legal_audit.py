@@ -61,6 +61,45 @@ def _numbered_labels(text: str) -> set[str]:
     return {match.group("label").casefold() for match in _NUMBERED_HEADING.finditer(text)}
 
 
+def unrooted_provision_findings(provisions: Iterable) -> list[dict]:
+    """Clauses that belong to no Section, Rule, Article or Schedule.
+
+    Such a clause cannot be chunked or cited, and it usually means the parser
+    took a line inside a section for a new heading. It is reported at review,
+    where the page can be corrected and the structure rebuilt, instead of
+    surfacing later as a failed chunk job.
+    """
+    from app.services.legal_chunking import EXCLUDED_KINDS, EXCLUDED_SOURCE_STATUSES, ROOT_KINDS
+
+    nodes = {node.id: node for node in provisions}
+    status: dict = {}
+
+    def placed(node) -> bool:
+        """True when the node is inside a root, or deliberately left out of chunks."""
+        trail = []
+        while node is not None and node.id not in status:
+            if node.kind in ROOT_KINDS or node.kind in EXCLUDED_KINDS or node.source_status in EXCLUDED_SOURCE_STATUSES:
+                status[node.id] = True
+                break
+            trail.append(node.id)
+            if len(trail) > len(nodes):
+                break
+            node = nodes.get(node.parent_id)
+        value = status.get(node.id, False) if node is not None else False
+        for identifier in trail:
+            status[identifier] = value
+        return value
+
+    return [{
+        "code": "provision_outside_section", "severity": "error",
+        "message": (f"{node.kind.capitalize()} ({node.label or 'unlabelled'}) is not inside any section, rule "
+                    "or schedule: the text before it was probably read as a new heading. "
+                    "It cannot be chunked or cited."),
+        "provision_id": node.id, "reference_path": node.reference_path,
+    } for node in sorted(nodes.values(), key=lambda item: item.ordinal)
+        if node.kind not in {"part", "chapter"} and node.own_text.strip() and not placed(node)]
+
+
 def source_page_review_findings(source_pages: Iterable, latest_review: dict) -> list[dict]:
     """Block source-level ambiguities that exact structure spans cannot detect."""
     findings = []
