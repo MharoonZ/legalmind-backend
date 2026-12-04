@@ -70,7 +70,7 @@ publication are skipped and listed.
 
 | Figure | Definition |
 |---|---|
-| Correct / partially correct / incorrect / no answer | A grading model compares the answer with the statutory text of the answering provision and nothing else |
+| Correct / partially correct / incorrect / no answer | A grading model is given the answering provision and the full text of that law, and grades the answer against them and nothing else. A detail the law does not support (a number, an age, a section) makes an answer partially correct |
 | Declined / invented content | For trap questions: whether the answer says the provision does not exist, or describes it as if it did |
 
 Grades are an aid, not a certification of legal accuracy. Use `--judge-model`

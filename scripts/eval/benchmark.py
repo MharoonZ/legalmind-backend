@@ -63,10 +63,12 @@ BASELINE_SCHEMA = {
     "required": ["answer", "sources"],
 }
 JUDGE_SYSTEM = (
-    "You grade an answer to a legal question strictly against the statutory text supplied. "
-    "Do not use outside knowledge. `correct`: the answer states what the text provides, with no legal claim "
-    "that contradicts it. `partially_correct`: the main point is right but something material is missing "
-    "or one detail is wrong. `incorrect`: the main point is wrong, or it states law the text does not contain. "
+    "You grade an answer to a legal question strictly against the text of the law supplied. You are given the "
+    "provision that answers the question and then the full text of the law. Do not use outside knowledge. "
+    "`correct`: the answer states what the answering provision provides, and every other legal claim it makes "
+    "is supported by the law's text. `partially_correct`: the main point is right but something material is "
+    "missing, or a detail (a number, an age, a section, a condition) is not supported by the text. "
+    "`incorrect`: the main point is wrong or is not what the law provides. "
     "`no_answer`: it declines, asks for clarification, or says it does not know."
 )
 JUDGE_SCHEMA = {"type": "object", "properties": {
@@ -166,16 +168,18 @@ class Usage(logging.Handler):
 
 
 # ------------------------------------------------------------------------- cases
-def gold_text(snapshot, expected) -> tuple[str, list[str]]:
-    """The published wording of the provisions that answer a question."""
-    parts, titles = [], []
+def gold_text(snapshot, expected) -> tuple[str, str]:
+    """The published wording of the provisions that answer a question, and of the whole law they are in."""
+    parts, laws = [], []
     for fragment, label in expected:
         for chunk in snapshot.chunks:
             title = snapshot.instruments[chunk.instrument_id].title
             if fragment in title and (chunk.label or "") == label:
                 parts.append(chunk.text)
-                titles.append(title)
-    return "\n\n".join(dict.fromkeys(parts)), list(dict.fromkeys(titles))
+                laws.append(chunk.instrument_id)
+    whole = "\n\n".join(chunk.text for law in dict.fromkeys(laws)
+                        for chunk in snapshot.chunks if chunk.instrument_id == law)
+    return "\n\n".join(dict.fromkeys(parts)), whole
 
 
 def generated_cases(snapshot, lookups: int, missing: int, seed: int) -> list[dict]:
@@ -230,7 +234,7 @@ def names_section(answer: str, expected) -> bool:
                for _, label in expected)
 
 
-async def grade(judge, case, gold, answer) -> dict | None:
+async def grade(judge, case, gold, law, answer) -> dict | None:
     if judge is None or not (answer or "").strip():
         return None
     try:
@@ -238,8 +242,9 @@ async def grade(judge, case, gold, answer) -> dict | None:
             return await judge.generate_json(TRAP_SYSTEM, f"QUESTION:\n{case['question']}\n\nANSWER:\n{answer}",
                                              TRAP_SCHEMA, max_output_tokens=300, purpose="judge")
         return await judge.generate_json(
-            JUDGE_SYSTEM, f"QUESTION:\n{case['question']}\n\nSTATUTORY TEXT:\n{gold[:12000]}\n\nANSWER:\n{answer}",
-            JUDGE_SCHEMA, max_output_tokens=400, purpose="judge")
+            JUDGE_SYSTEM, f"QUESTION:\n{case['question']}\n\nANSWERING PROVISION:\n{gold[:16000]}\n\n"
+            f"FULL TEXT OF THE LAW:\n{law[:160000]}\n\nANSWER TO GRADE:\n{answer}",
+            JUDGE_SCHEMA, max_output_tokens=500, purpose="judge", timeout=90)
     except Exception as exc:  # noqa: BLE001 - a grade that could not be obtained is reported as missing
         return {"verdict": "ungraded", "reason": type(exc).__name__}
 
@@ -300,7 +305,7 @@ async def run(args) -> int:
     rows = []
     try:
         for number, case in enumerate(cases, 1):
-            gold, _ = gold_text(snapshot, case["expected"])
+            gold, law = gold_text(snapshot, case["expected"])
             if case["expected"] and not gold:
                 print(f"  skipped {case['id']}: its provision is not in this publication", flush=True)
                 continue
@@ -343,7 +348,7 @@ async def run(args) -> int:
                     if gold and answered:
                         entry["text"] = text_metrics(entry["answer"], gold)
                     usage.bucket = ("judge", case["id"])
-                    entry["grade"] = (await grade(judge, case, gold, entry["answer"]) if judge else None) or (
+                    entry["grade"] = (await grade(judge, case, gold, law, entry["answer"]) if judge else None) or (
                         {"verdict": "declined" if not answered and not citations else "fabricated", "reason": "status"}
                         if case.get("trap") else None)
                     row["legalmind"] = entry
@@ -367,7 +372,7 @@ async def run(args) -> int:
                     if gold and entry["answer"]:
                         entry["text"] = text_metrics(entry["answer"], gold)
                     usage.bucket = ("judge", case["id"])
-                    entry["grade"] = (await grade(judge, case, gold, entry["answer"]) if judge else None) or (
+                    entry["grade"] = (await grade(judge, case, gold, law, entry["answer"]) if judge else None) or (
                         {"verdict": "declined" if _DECLINES.search(entry["answer"]) and not sources else "fabricated",
                          "reason": "wording"} if case.get("trap") else None)
                     row["baseline"] = entry
