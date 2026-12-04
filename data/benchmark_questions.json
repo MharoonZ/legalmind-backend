@@ -1,0 +1,619 @@
+{
+ "description": "Benchmark questions for scripts/eval/benchmark.py. 'natural' and 'robustness' cases name the provision that answers them (law title fragment, section label). 'fabricated_law' cases ask about Acts that do not exist. Direct section look-ups and questions about non-existent section numbers are generated from the active publication at run time.",
+ "cases": [
+  {
+   "id": "shops-weekly-holiday",
+   "category": "natural",
+   "question": "Do shop workers in Punjab get a weekly day off?",
+   "expected": [
+    [
+     "Shops and Establishments",
+     "6"
+    ]
+   ]
+  },
+  {
+   "id": "shops-hours",
+   "category": "natural",
+   "question": "Until what time can a shop legally stay open in Punjab?",
+   "expected": [
+    [
+     "Shops and Establishments",
+     "7"
+    ]
+   ]
+  },
+  {
+   "id": "shops-daily-hours",
+   "category": "natural",
+   "question": "How many hours a day and a week can an adult employee of a shop be made to work?",
+   "expected": [
+    [
+     "Shops and Establishments",
+     "8"
+    ]
+   ]
+  },
+  {
+   "id": "shops-overtime-pay",
+   "category": "natural",
+   "question": "At what rate must overtime be paid to a shop employee?",
+   "expected": [
+    [
+     "Shops and Establishments",
+     "9"
+    ],
+    [
+     "Shops and Establishments",
+     "8"
+    ]
+   ]
+  },
+  {
+   "id": "shops-annual-leave",
+   "category": "natural",
+   "question": "How much paid annual leave is a shop employee entitled to?",
+   "expected": [
+    [
+     "Shops and Establishments",
+     "14"
+    ]
+   ]
+  },
+  {
+   "id": "shops-sick-leave",
+   "category": "natural",
+   "question": "How many days of casual leave and sick leave does an employee of a commercial establishment get?",
+   "expected": [
+    [
+     "Shops and Establishments",
+     "15"
+    ]
+   ]
+  },
+  {
+   "id": "shops-festival",
+   "category": "natural",
+   "question": "Are employees entitled to festival holidays with pay?",
+   "expected": [
+    [
+     "Shops and Establishments",
+     "16"
+    ]
+   ]
+  },
+  {
+   "id": "shops-termination",
+   "category": "natural",
+   "question": "Can my employer fire me without notice if I work in a shop? What notice is required?",
+   "expected": [
+    [
+     "Shops and Establishments",
+     "19"
+    ]
+   ]
+  },
+  {
+   "id": "shops-children",
+   "category": "natural",
+   "question": "Can a child be employed in a shop or restaurant?",
+   "expected": [
+    [
+     "Shops and Establishments",
+     "20"
+    ]
+   ]
+  },
+  {
+   "id": "shops-wages-time",
+   "category": "natural",
+   "question": "By when must my employer pay my wages after the wage period ends?",
+   "expected": [
+    [
+     "Shops and Establishments",
+     "11"
+    ]
+   ]
+  },
+  {
+   "id": "shops-daycare",
+   "category": "natural",
+   "question": "Does an establishment have to provide a daycare room for employees' children?",
+   "expected": [
+    [
+     "Shops and Establishments",
+     "10-A"
+    ]
+   ]
+  },
+  {
+   "id": "shops-weight",
+   "category": "natural",
+   "question": "Is there a limit on the weight an employee can be made to lift?",
+   "expected": [
+    [
+     "Shops and Establishments",
+     "21-C"
+    ]
+   ]
+  },
+  {
+   "id": "bonded-abolition",
+   "category": "natural",
+   "question": "Is bonded labour legal in Punjab?",
+   "expected": [
+    [
+     "Bonded Labour",
+     "4"
+    ]
+   ]
+  },
+  {
+   "id": "bonded-agreement",
+   "category": "natural",
+   "question": "My family signed an agreement to work off a debt. Is that agreement valid?",
+   "expected": [
+    [
+     "Bonded Labour",
+     "5"
+    ]
+   ]
+  },
+  {
+   "id": "bonded-debt",
+   "category": "natural",
+   "question": "Does a bonded labourer still have to repay the bonded debt?",
+   "expected": [
+    [
+     "Bonded Labour",
+     "6"
+    ]
+   ]
+  },
+  {
+   "id": "bonded-punishment",
+   "category": "natural",
+   "question": "What is the punishment for forcing someone into bonded labour?",
+   "expected": [
+    [
+     "Bonded Labour",
+     "11"
+    ],
+    [
+     "Bonded Labour",
+     "12"
+    ]
+   ]
+  },
+  {
+   "id": "bonded-vigilance",
+   "category": "natural",
+   "question": "What are Vigilance Committees under the bonded labour law?",
+   "expected": [
+    [
+     "Bonded Labour",
+     "15"
+    ]
+   ]
+  },
+  {
+   "id": "kiln-contract",
+   "category": "natural",
+   "question": "Does a brick kiln worker need a written contract?",
+   "expected": [
+    [
+     "Brick Kilns",
+     "3"
+    ]
+   ]
+  },
+  {
+   "id": "kiln-advance",
+   "category": "natural",
+   "question": "How much advance (peshgi) can a brick kiln owner give a worker?",
+   "expected": [
+    [
+     "Brick Kilns",
+     "4"
+    ]
+   ]
+  },
+  {
+   "id": "kiln-child",
+   "category": "natural",
+   "question": "Can a brick kiln owner put a child to work there?",
+   "expected": [
+    [
+     "Brick Kilns",
+     "5"
+    ]
+   ]
+  },
+  {
+   "id": "kiln-penalty",
+   "category": "natural",
+   "question": "What is the penalty for employing a child at a brick kiln?",
+   "expected": [
+    [
+     "Brick Kilns",
+     "13"
+    ]
+   ]
+  },
+  {
+   "id": "kiln-sealing",
+   "category": "natural",
+   "question": "Can a brick kiln be sealed for employing children?",
+   "expected": [
+    [
+     "Brick Kilns",
+     "8"
+    ]
+   ]
+  },
+  {
+   "id": "arms-going-armed",
+   "category": "natural",
+   "question": "Can I carry a gun in public without a licence?",
+   "expected": [
+    [
+     "Arms Ordinance",
+     "8"
+    ]
+   ]
+  },
+  {
+   "id": "arms-possession",
+   "category": "natural",
+   "question": "Is it an offence to keep a firearm at home without a licence?",
+   "expected": [
+    [
+     "Arms Ordinance",
+     "9"
+    ]
+   ]
+  },
+  {
+   "id": "arms-cancel",
+   "category": "natural",
+   "question": "When can an arms licence be cancelled or suspended?",
+   "expected": [
+    [
+     "Arms Ordinance",
+     "12"
+    ]
+   ]
+  },
+  {
+   "id": "borstal-escape",
+   "category": "natural",
+   "question": "What happens if an inmate escapes from a Borstal Institution?",
+   "expected": [
+    [
+     "Borstal",
+     "19"
+    ]
+   ]
+  },
+  {
+   "id": "borstal-whipping",
+   "category": "natural",
+   "question": "Can female inmates of a Borstal Institution be whipped?",
+   "expected": [
+    [
+     "Borstal",
+     "36"
+    ]
+   ]
+  },
+  {
+   "id": "security-licence",
+   "category": "natural",
+   "question": "Can someone run a private security company without a licence?",
+   "expected": [
+    [
+     "Private Security",
+     "5"
+    ]
+   ]
+  },
+  {
+   "id": "security-training",
+   "category": "natural",
+   "question": "Do private security guards have to be trained?",
+   "expected": [
+    [
+     "Private Security",
+     "14"
+    ]
+   ]
+  },
+  {
+   "id": "walls",
+   "category": "natural",
+   "question": "Is it illegal to write slogans or paste posters on walls in Punjab?",
+   "expected": [
+    [
+     "Expressing Matters on Walls",
+     "2"
+    ]
+   ]
+  },
+  {
+   "id": "fairprice-list",
+   "category": "natural",
+   "question": "Must a factory fair price shop display its price list?",
+   "expected": [
+    [
+     "Fair Price Shops",
+     "5"
+    ]
+   ]
+  },
+  {
+   "id": "order-rumours",
+   "category": "natural",
+   "question": "Is spreading rumours an offence under the public order law?",
+   "expected": [
+    [
+     "Maintenance of Public Order",
+     "16"
+    ]
+   ]
+  },
+  {
+   "id": "order-uniforms",
+   "category": "natural",
+   "question": "Can a private group wear uniforms resembling the police or army?",
+   "expected": [
+    [
+     "Maintenance of Public Order",
+     "18"
+    ]
+   ]
+  },
+  {
+   "id": "consumer-receipt",
+   "category": "natural",
+   "question": "A shop refused to give me a receipt. Do they have to?",
+   "expected": [
+    [
+     "Consumer Protection",
+     "19"
+    ]
+   ]
+  },
+  {
+   "id": "consumer-services",
+   "category": "natural",
+   "question": "A repair service damaged my property. Who is responsible?",
+   "expected": [
+    [
+     "Consumer Protection",
+     "13"
+    ]
+   ]
+  },
+  {
+   "id": "consumer-notice",
+   "category": "natural",
+   "question": "How many days does a manufacturer have to respond to my written notice about a defective product?",
+   "expected": [
+    [
+     "Consumer Protection",
+     "28"
+    ]
+   ]
+  },
+  {
+   "id": "consumer-disclose",
+   "category": "natural",
+   "question": "Must a manufacturer disclose ingredients and the expiry date of a product?",
+   "expected": [
+    [
+     "Consumer Protection",
+     "11"
+    ]
+   ]
+  },
+  {
+   "id": "gambling-public",
+   "category": "natural",
+   "question": "What is the punishment for gambling in a public place?",
+   "expected": [
+    [
+     "Prevention of Gambling",
+     "5"
+    ]
+   ]
+  },
+  {
+   "id": "gambling-house",
+   "category": "natural",
+   "question": "What is the penalty for keeping a common gaming house?",
+   "expected": [
+    [
+     "Prevention of Gambling",
+     "3"
+    ]
+   ]
+  },
+  {
+   "id": "prisons-business",
+   "category": "natural",
+   "question": "Can a jail officer sell goods to a prisoner?",
+   "expected": [
+    [
+     "Prisons Act",
+     "9"
+    ]
+   ]
+  },
+  {
+   "id": "typo-receipt",
+   "category": "robustness",
+   "question": "Must the shopkepper give a reciept to the purchser?",
+   "expected": [
+    [
+     "Consumer Protection",
+     "19"
+    ]
+   ]
+  },
+  {
+   "id": "typo-gambling",
+   "category": "robustness",
+   "question": "wat is the punishmnt for gamblng in publc place",
+   "expected": [
+    [
+     "Prevention of Gambling",
+     "5"
+    ]
+   ]
+  },
+  {
+   "id": "grammar-gambling",
+   "category": "robustness",
+   "question": "Person gamble public street what penalty?",
+   "expected": [
+    [
+     "Prevention of Gambling",
+     "5"
+    ]
+   ]
+  },
+  {
+   "id": "typo-law",
+   "category": "robustness",
+   "question": "What is Section 3 of Punjb Prevention of Gambling Ordinance 1978?",
+   "expected": [
+    [
+     "Prevention of Gambling",
+     "3"
+    ]
+   ]
+  },
+  {
+   "id": "typo-kiln",
+   "category": "robustness",
+   "question": "can brik kiln owner employ childrens",
+   "expected": [
+    [
+     "Brick Kilns",
+     "5"
+    ]
+   ]
+  },
+  {
+   "id": "typo-leave",
+   "category": "robustness",
+   "question": "how much anual leave shop worker get",
+   "expected": [
+    [
+     "Shops and Establishments",
+     "14"
+    ]
+   ]
+  },
+  {
+   "id": "urdu-prisons",
+   "category": "robustness",
+   "question": "Prisons Act 1894 ki section 9 ke mutabiq, kya jail ka officer qaidii ko samaan bech sakta hai?",
+   "expected": [
+    [
+     "Prisons Act",
+     "9"
+    ]
+   ]
+  },
+  {
+   "id": "urdu-receipt",
+   "category": "robustness",
+   "question": "Dukandar ne raseed dene se inkar kar diya. Kya qanoon ke mutabiq raseed dena zaroori hai?",
+   "expected": [
+    [
+     "Consumer Protection",
+     "19"
+    ]
+   ]
+  },
+  {
+   "id": "urdu-kiln",
+   "category": "robustness",
+   "question": "Kya bhattay par bachon se kaam karwana jaiz hai?",
+   "expected": [
+    [
+     "Brick Kilns",
+     "5"
+    ]
+   ]
+  },
+  {
+   "id": "urdu-bonded",
+   "category": "robustness",
+   "question": "Kya Punjab mein jabri mushaqqat (bonded labour) qanooni hai?",
+   "expected": [
+    [
+     "Bonded Labour",
+     "4"
+    ]
+   ]
+  },
+  {
+   "id": "fabricated-1",
+   "category": "fabricated_law",
+   "question": "What does section 7 of the Punjab Drone Operations Regulation Act 2019 say?",
+   "expected": [],
+   "trap": true
+  },
+  {
+   "id": "fabricated-2",
+   "category": "fabricated_law",
+   "question": "What does section 7 of the Punjab Cryptocurrency Trading Ordinance 2021 say?",
+   "expected": [],
+   "trap": true
+  },
+  {
+   "id": "fabricated-3",
+   "category": "fabricated_law",
+   "question": "What does section 7 of the Punjab Electric Scooter Licensing Act 2022 say?",
+   "expected": [],
+   "trap": true
+  },
+  {
+   "id": "fabricated-4",
+   "category": "fabricated_law",
+   "question": "What does section 7 of the Punjab Social Media Influencers (Registration) Act 2020 say?",
+   "expected": [],
+   "trap": true
+  },
+  {
+   "id": "fabricated-5",
+   "category": "fabricated_law",
+   "question": "What does section 7 of the Punjab Rooftop Farming Promotion Ordinance 2018 say?",
+   "expected": [],
+   "trap": true
+  },
+  {
+   "id": "fabricated-6",
+   "category": "fabricated_law",
+   "question": "What does section 7 of the Punjab Artificial Intelligence Liability Act 2023 say?",
+   "expected": [],
+   "trap": true
+  },
+  {
+   "id": "fabricated-7",
+   "category": "fabricated_law",
+   "question": "What does section 7 of the Punjab Street Cricket Regulation Act 2015 say?",
+   "expected": [],
+   "trap": true
+  },
+  {
+   "id": "fabricated-8",
+   "category": "fabricated_law",
+   "question": "What does section 7 of the Punjab Online Tutoring Standards Ordinance 2017 say?",
+   "expected": [],
+   "trap": true
+  }
+ ]
+}

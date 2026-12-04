@@ -27,3 +27,6 @@ tmp/
 
 # Local caches (publication snapshots, tool caches)
 .cache/
+
+# Benchmark output (scripts/eval/benchmark.py)
+reports/
