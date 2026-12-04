@@ -234,6 +234,22 @@ def names_section(answer: str, expected) -> bool:
                for _, label in expected)
 
 
+async def patiently(call, failed, *, retries: int, wait: float, label: str):
+    """Run a model step again after a pause while it reports that the model was unavailable.
+
+    A per-minute rate limit is an accident of the test run, not a property of
+    either system, so it must not be counted as a wrong or missing answer.
+    """
+    result = await call()
+    for attempt in range(retries):
+        if not failed(result):
+            break
+        print(f"      {label}: model unavailable, waiting {wait:.0f}s (retry {attempt + 1}/{retries})", flush=True)
+        await asyncio.sleep(wait)
+        result = await call()
+    return result
+
+
 async def grade(judge, case, gold, law, answer) -> dict | None:
     if judge is None or not (answer or "").strip():
         return None
@@ -302,6 +318,16 @@ async def run(args) -> int:
     print(f"publication {snapshot.id}: {len(snapshot.instruments)} laws, {len(snapshot.chunks)} passages; "
           f"{len(cases)} questions" + ("" if args.retrieval_only else f"; answer model {services.generator.model}"), flush=True)
 
+    async def graded(case, gold, law, entry) -> dict | None:
+        """A grade for an answer that was really produced; ``None`` when there is nothing to grade."""
+        if judge is None or entry["status"] == "error":
+            return None
+        usage.bucket = ("judge", case["id"])
+        result = await patiently(lambda: grade(judge, case, gold, law, entry["answer"]),
+                                 lambda value: bool(value) and value.get("verdict") == "ungraded",
+                                 retries=args.retries, wait=args.retry_wait, label="grading")
+        return None if result and result.get("verdict") == "ungraded" else result
+
     rows = []
     try:
         for number, case in enumerate(cases, 1):
@@ -328,18 +354,33 @@ async def run(args) -> int:
             row["retrieval_rank"], row["retrieval_status"] = rank, found.status
             if not args.retrieval_only:
                 if "legalmind" in systems:
-                    usage.bucket = ("legalmind", case["id"])
-                    started = perf_counter()
-                    try:
-                        result, timings = await services.qa.ask(AskIn(question=case["question"]), record=False)
-                        answer = result.model_dump(mode="json")
-                    except Exception as exc:  # noqa: BLE001
-                        answer, timings = {"status": "error", "answer": "", "citations": [], "error": type(exc).__name__}, {}
-                    seconds = perf_counter() - started
+                    async def ask_legalmind(case=case):
+                        usage.take(("legalmind", case["id"]))
+                        usage.bucket = ("legalmind", case["id"])
+                        started = perf_counter()
+                        try:
+                            result, timings = await services.qa.ask(AskIn(question=case["question"]), record=False)
+                            answer = result.model_dump(mode="json")
+                        except Exception as exc:  # noqa: BLE001
+                            answer, timings = {"status": "error", "answer": "", "citations": [], "error": type(exc).__name__}, {}
+                        return answer, timings, perf_counter() - started, usage.take(("legalmind", case["id"]))
+
+                    def model_failed(outcome) -> bool:
+                        # With the model unreachable the pipeline falls back to quoting passages
+                        # ("partial") or reports the outage: neither is the answer being measured.
+                        answer, _, _, spent = outcome
+                        return answer["status"] in {"error", "service_unavailable"} or (
+                            answer["status"] in {"answered", "partial"} and spent["calls"] == 0)
+
+                    outcome = await patiently(ask_legalmind, model_failed, retries=args.retries, wait=args.retry_wait,
+                                              label="legalmind")
+                    answer, timings, seconds, spent = outcome
+                    if model_failed(outcome):
+                        answer = {**answer, "status": "error"}
                     citations = answer.get("citations") or []
                     answered = answer["status"] in {"answered", "partial"}
                     entry = {"status": answer["status"], "answer": answer.get("answer", ""), "seconds": round(seconds, 2),
-                             "tokens": usage.take(usage.bucket), "citations": len(citations),
+                             "tokens": spent, "citations": len(citations),
                              "with_page": sum(c.get("page_index") is not None for c in citations),
                              "cited": [f"{c['law']} | {c.get('label')} | p{c.get('page_index')}" for c in citations],
                              "cites_expected": cites_expected([(c["law"], c.get("label")) for c in citations], case["expected"]),
@@ -347,23 +388,27 @@ async def run(args) -> int:
                              "stage_ms": {key: round(value) for key, value in timings.items()}}
                     if gold and answered:
                         entry["text"] = text_metrics(entry["answer"], gold)
-                    usage.bucket = ("judge", case["id"])
-                    entry["grade"] = (await grade(judge, case, gold, law, entry["answer"]) if judge else None) or (
+                    entry["grade"] = await graded(case, gold, law, entry) or (
                         {"verdict": "declined" if not answered and not citations else "fabricated", "reason": "status"}
-                        if case.get("trap") else None)
+                        if case.get("trap") and entry["status"] != "error" else None)
                     row["legalmind"] = entry
                 if "baseline" in systems:
-                    usage.bucket = ("baseline", case["id"])
-                    started = perf_counter()
-                    try:
-                        reply = await services.generator.generate_json(BASELINE_SYSTEM, case["question"], BASELINE_SCHEMA,
-                                                                       purpose="baseline")
-                    except Exception as exc:  # noqa: BLE001
-                        reply = {"answer": "", "sources": [], "error": type(exc).__name__}
-                    seconds = perf_counter() - started
+                    async def ask_baseline(case=case):
+                        usage.take(("baseline", case["id"]))
+                        usage.bucket = ("baseline", case["id"])
+                        started = perf_counter()
+                        try:
+                            reply = await services.generator.generate_json(BASELINE_SYSTEM, case["question"],
+                                                                           BASELINE_SCHEMA, purpose="baseline")
+                        except Exception as exc:  # noqa: BLE001
+                            reply = {"answer": "", "sources": [], "error": type(exc).__name__}
+                        return reply, perf_counter() - started, usage.take(("baseline", case["id"]))
+
+                    reply, seconds, spent = await patiently(ask_baseline, lambda outcome: bool(outcome[0].get("error")),
+                                                            retries=args.retries, wait=args.retry_wait, label="baseline")
                     sources = reply.get("sources") or []
                     entry = {"status": "error" if reply.get("error") else "answered", "answer": reply.get("answer", ""),
-                             "seconds": round(seconds, 2), "tokens": usage.take(usage.bucket), "citations": len(sources),
+                             "seconds": round(seconds, 2), "tokens": spent, "citations": len(sources),
                              "with_page": 0, "cited": [f"{s.get('law')} | {s.get('section')}" for s in sources],
                              "cites_expected": cites_expected([(s.get("law"), s.get("section")) for s in sources], case["expected"])
                              or (bool(case["expected"]) and names_section(reply.get("answer", ""), case["expected"])
@@ -371,10 +416,9 @@ async def run(args) -> int:
                              **quote_check([s.get("quote", "") for s in sources], corpus)}
                     if gold and entry["answer"]:
                         entry["text"] = text_metrics(entry["answer"], gold)
-                    usage.bucket = ("judge", case["id"])
-                    entry["grade"] = (await grade(judge, case, gold, law, entry["answer"]) if judge else None) or (
+                    entry["grade"] = await graded(case, gold, law, entry) or (
                         {"verdict": "declined" if _DECLINES.search(entry["answer"]) and not sources else "fabricated",
-                         "reason": "wording"} if case.get("trap") else None)
+                         "reason": "wording"} if case.get("trap") and entry["status"] != "error" else None)
                     row["baseline"] = entry
                 usage.take(("judge", case["id"]))
             rows.append(row)
@@ -435,17 +479,19 @@ def summarise(rows, systems, args, snapshot, model) -> dict:
         have = [row for row in rows if name in row]
         if not have:
             continue
+        failed = sum(row[name]["status"] == "error" for row in have)
+        have = [row for row in have if row[name]["status"] != "error"]      # a failed call measures nothing
         real = [row[name] for row in have if not row["trap"]]
         trap = [row[name] for row in have if row["trap"]]
         graded = [entry["grade"]["verdict"] for entry in real if entry.get("grade") and entry["grade"]["verdict"] != "ungraded"]
         trap_graded = [entry["grade"]["verdict"] for entry in trap if entry.get("grade") and entry["grade"]["verdict"] != "ungraded"]
         quotes = sum(entry["quotes"] for entry in real + trap)
-        texts = [row[name]["text"] for row in english if name in row and "text" in row[name]]
+        texts = [row[name]["text"] for row in english if name in row and "text" in row[name] and row[name]["status"] != "error"]
         tokens_in = [entry["tokens"]["input"] for entry in real + trap]
         tokens_out = [entry["tokens"]["output"] for entry in real + trap]
         seconds = [entry["seconds"] for entry in real + trap if entry["status"] != "error"]
         block = {
-            "questions": len(have), "errors": sum(entry["status"] == "error" for entry in real + trap),
+            "questions": len(have), "model_calls_that_failed_and_were_excluded": failed,
             "answerable_questions": {
                 "count": len(real),
                 "graded": len(graded),
@@ -515,6 +561,7 @@ def markdown(summary: dict) -> str:
             out.append(f"| {title} | " + " | ".join(form(getter(systems[n])) for n in names) + " |")
         raw = lambda value: "–" if value is None else str(value)     # noqa: E731
         a = lambda s: s["answerable_questions"]                      # noqa: E731
+        line("Questions measured (failed model calls excluded)", lambda s: s["questions"], raw)
         line("Answerable questions", lambda s: a(s)["count"], raw)
         line("Graded correct", lambda s: a(s)["correct"])
         line("Graded correct or partially correct", lambda s: a(s)["correct_or_partially_correct"])
@@ -558,6 +605,8 @@ if __name__ == "__main__":
     parser.add_argument("--only", nargs="*", help="Categories or case ids to run")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--pause", type=float, default=0.0, help="Seconds between questions, for a low rate limit")
+    parser.add_argument("--retries", type=int, default=6, help="Retries of a model step that hit a rate limit or outage")
+    parser.add_argument("--retry-wait", type=float, default=65.0, help="Seconds to wait before such a retry")
     parser.add_argument("--price-in", type=float, help="USD per million input tokens of the answer model")
     parser.add_argument("--price-out", type=float, help="USD per million output tokens of the answer model")
     parser.add_argument("--output", help="Folder for the reports")
