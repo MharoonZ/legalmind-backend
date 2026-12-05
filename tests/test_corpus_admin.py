@@ -110,3 +110,11 @@ def test_clauses_outside_any_section_are_audit_errors():
         [chapter, section, inside, orphan, child, header, under_header, repealed, empty])
     assert [item["reference_path"] for item in findings] == ["paragraph:aaa", "paragraph:i"]
     assert all(item["severity"] == "error" and item["code"] == "provision_outside_section" for item in findings)
+
+
+def test_only_structural_chunk_failures_need_a_new_structure():
+    from app.corpus.admin import needs_new_structure
+
+    assert needs_new_structure("Operative provision f:e6a8/p:aaa has no Section/Rule/Schedule root")
+    assert not needs_new_structure("Worker stopped before the job finished; retry the job.")
+    assert not needs_new_structure(None)

@@ -37,6 +37,19 @@ def configured(settings):
     return bool(settings.smtp_host and settings.smtp_user and settings.smtp_password and settings.smtp_from_email)
 
 
+def recovery_problems(settings):
+    """Names of the settings that keep password recovery switched off; empty when it can run."""
+    missing = [
+        name.upper()
+        for name in ("smtp_host", "smtp_user", "smtp_password", "smtp_from_email")
+        if not getattr(settings, name).strip()
+    ]
+    if len(settings.otp_secret.strip()) < 32:
+        # Also catches a placeholder left in from .env.example.
+        missing.append("OTP_SECRET (needs at least 32 characters)")
+    return missing
+
+
 def otp_value(identifier, user_id, settings=None):
     settings = settings or get_settings()
     value = hmac.new(settings.otp_secret.encode(), f"reset|{identifier}|{user_id}".encode(), hashlib.sha256).digest()

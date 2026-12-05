@@ -224,14 +224,14 @@ async def records(kind: str, user: User, db: DB, offset: Offset = 0):
 async def platform_settings(user: User):
     """Read-only operational status. Secrets are never returned."""
     from app.core.config import get_settings
-    from app.platform.mail import configured
+    from app.platform.mail import configured, recovery_problems
 
     require_role(user, "admin")
     settings = get_settings()
     return {
         "environment": settings.environment,
         "email_delivery_configured": configured(settings),
-        "password_recovery_available": configured(settings) and len(settings.otp_secret) >= 32,
+        "password_recovery_available": not recovery_problems(settings),
         "email_notifications_enabled": settings.email_notifications_enabled,
         "otp_expiry_minutes": settings.otp_expiry_minutes,
         "otp_max_attempts": settings.otp_max_attempts,

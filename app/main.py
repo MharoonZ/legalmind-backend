@@ -23,7 +23,7 @@ from app.db.session import Database
 from app.platform.router import router as platform_router
 from app.platform.realtime import RealtimeHub, socket_router
 from app.platform.titles import TitleWorker
-from app.platform.mail import MailWorker
+from app.platform.mail import MailWorker, recovery_problems
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +41,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await app.state.realtime.start()
     app.state.mail_worker = MailWorker(db, app.state.realtime, settings)
     app.state.mail_worker.start()
+    problems = recovery_problems(settings)
+    if problems:
+        logger.warning("Password recovery by email is off until these are set in .env: %s", ", ".join(problems))
 
     app.state.services = None
     app.state.title_worker = None

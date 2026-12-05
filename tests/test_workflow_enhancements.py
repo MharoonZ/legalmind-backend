@@ -119,6 +119,36 @@ def test_otp_resend_cooldown_invalidates_old_code(platform, email_settings):
     )
 
 
+def test_recovery_names_the_missing_setting_in_the_server_log(platform, email_settings, monkeypatch, caplog):
+    from app.platform.mail import recovery_problems
+
+    assert recovery_problems(email_settings) == []
+    # The placeholder copied from .env.example is too short to be a secret.
+    monkeypatch.setattr(email_settings, "otp_secret", "YOUR_GENERATED_SECRET")
+    assert recovery_problems(email_settings) == ["OTP_SECRET (needs at least 32 characters)"]
+    with caplog.at_level("ERROR", logger="app.platform.recovery"):
+        result = post(platform, "/auth/forgot-password", None, {"email": "a@example.test"}, 503)
+    assert "OTP_SECRET" not in result["detail"]
+    assert "OTP_SECRET" in caplog.text and "YOUR_GENERATED_SECRET" not in caplog.text
+    monkeypatch.setattr(email_settings, "smtp_password", "")
+    assert recovery_problems(email_settings)[0] == "SMTP_PASSWORD"
+
+
+def test_the_reset_code_is_emailed_to_the_account_address(platform, email_settings, monkeypatch):
+    from app.platform import mail
+
+    user, _ = register(platform)
+    result = post(platform, "/auth/forgot-password", None, {"email": user["email"]})
+    delivered = []
+    monkeypatch.setattr(mail, "deliver", lambda message, settings: delivered.append(message))
+    worker = MailWorker(platform.app.state.db, platform.app.state.realtime, email_settings)
+    while platform.portal.call(worker.send_one):
+        pass
+    codes = [m for m in delivered if m["Subject"] == "Your LegalMind verification code"]
+    assert len(codes) == 1 and codes[0]["To"] == user["email"]
+    assert otp_value(result["challenge_id"], user["id"]) in codes[0].get_body(("plain",)).get_content()
+
+
 def test_email_batch_preferences_and_retry(platform, email_settings, monkeypatch):
     from app.platform import mail
 

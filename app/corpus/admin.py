@@ -196,6 +196,15 @@ async def _document(session, version_id: UUID) -> dict:
     return document
 
 
+# Chunk failures caused by the stored structure itself. Running the chunk job again
+# reads the same structure and fails the same way; only a new revision helps.
+_STRUCTURE_FAULTS = ("has no Section/Rule/Schedule root", "No source spans for operative provision")
+
+
+def needs_new_structure(error: str | None) -> bool:
+    return any(fault in (error or "") for fault in _STRUCTURE_FAULTS)
+
+
 def allowed_actions(document: dict) -> list[str]:
     """What an administrator may do next, so the portal offers only valid buttons."""
     stage, status = document["stage"], document["status"]
@@ -479,6 +488,12 @@ async def _retry(database: Database, document: dict, structure: LegalStructureRe
                 await structure.create_revision(document["id"], None)
             except StructureConflict as exc:
                 raise Refused(str(exc)) from exc
+    elif stage == "chunks" and needs_new_structure(document.get("chunk_error")):
+        # Retry re-reads the law with the current parser instead of repeating the failure.
+        try:
+            await structure.create_revision(document["id"], None)
+        except StructureConflict as exc:
+            raise Refused(str(exc)) from exc
     elif stage in {"chunks", "embeddings"}:
         job_id = document["chunk_job_id"] if stage == "chunks" else document["embed_job_id"]
         async with database.session() as session, session.begin():

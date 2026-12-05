@@ -14,6 +14,7 @@ Security properties:
 """
 
 import hmac
+import logging
 import secrets
 import time
 from datetime import UTC, timedelta
@@ -25,12 +26,13 @@ from sqlalchemy import delete, select, text
 
 from app.api.deps import get_database
 from app.core.config import get_settings
-from app.platform.mail import configured, enqueue, otp_digest, otp_value
+from app.platform.mail import enqueue, otp_digest, otp_value, recovery_problems
 from app.platform.models import Account, OtpChallenge, ResetToken, now
 from app.platform.schemas import EmailInput, OtpResend, OtpVerify
 from app.platform.security import DB, audit, digest, throttle
 
 router = APIRouter(prefix="/auth", tags=["account recovery"])
+logger = logging.getLogger(__name__)
 
 GENERIC = "If an account exists with this email address, a verification code will be sent."
 
@@ -42,7 +44,10 @@ def failure(code, detail, status=400, **extra):
 
 async def issue(body, request: Request, db):
     settings = get_settings()
-    if not configured(settings) or len(settings.otp_secret) < 32:
+    problems = recovery_problems(settings)
+    if problems:
+        # The visitor gets a neutral message; the operator gets the setting to fix.
+        logger.error("password_recovery_unavailable fix_in_env=%s", ", ".join(problems))
         raise HTTPException(503, "Password recovery by email is not available right now. Please contact support.")
     await throttle(request, "otp_request_ip", request.client.host, 10)
     await throttle(request, "otp_request_account", body.email, 3)

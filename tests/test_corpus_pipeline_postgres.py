@@ -298,3 +298,44 @@ def test_a_failed_stage_is_recorded_and_can_be_retried(environment, monkeypatch)
         assert attempts == 2 and job == "completed"
 
     run(settings, work)
+
+
+def test_retrying_a_structural_chunk_failure_builds_a_new_revision(environment, monkeypatch):
+    """A structure that cannot be chunked is parsed again; the old revision is never re-chunked."""
+    from app.corpus import admin
+    from app.corpus.worker import CorpusWorker
+    from app.repositories.legal_chunk_repository import ChunkingError, LegalChunkRepository
+    from app.services.legal_actor import Actor
+
+    settings = environment
+    reviewer = Actor("platform", "test-admin", "Test Admin", "admin", True)
+
+    async def work(db):
+        category, jurisdiction = await taxonomy(db)
+        _, data = law_pdf(word())
+        document = (await upload(db, settings, data, mode="automatic", categories=[category],
+                                 jurisdiction=jurisdiction))["document"]
+        build = LegalChunkRepository.build_for_revision
+        refused = []
+
+        async def unrooted(self, revision_id):
+            # What a revision parsed before the division-reference fix does on every attempt.
+            if not refused or revision_id in refused:
+                refused.append(revision_id)
+                raise ChunkingError("Operative provision f:0/p:aaa has no Section/Rule/Schedule root")
+            return await build(self, revision_id)
+
+        monkeypatch.setattr(LegalChunkRepository, "build_for_revision", unrooted)
+        worker = CorpusWorker(db, settings)
+        await worker.serve(watch=False)
+        failed = await admin.document_detail(db, document["id"])
+        assert (failed["stage"], failed["status"]) == ("chunks", "failed")
+        assert admin.needs_new_structure(failed["chunk_error"])
+
+        await admin.document_action(db, document["id"], "retry", actor=reviewer)
+        await worker.serve(watch=False)
+        ready = await admin.document_detail(db, document["id"])
+        assert (ready["stage"], ready["status"]) == ("publication", "ready")
+        assert ready["revision_id"] != failed["revision_id"] and len(refused) == 1
+
+    run(settings, work)
