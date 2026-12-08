@@ -9,6 +9,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     Numeric,
@@ -111,7 +112,12 @@ class ChatMessage(Record, Base):
 
 class Conversation(Record, Base):
     __tablename__ = "platform_conversations"
-    __table_args__ = (UniqueConstraint("user_id", "wakeel_id"), CheckConstraint("user_id <> wakeel_id"))
+    __table_args__ = (
+        UniqueConstraint("user_id", "wakeel_id"),
+        # Lets a row that repeats the pair prove it is the pair of its conversation.
+        UniqueConstraint("id", "user_id", "wakeel_id", name="uq_platform_conversations_pair"),
+        CheckConstraint("user_id <> wakeel_id"),
+    )
     user_id: Mapped[str] = mapped_column(ForeignKey("platform_accounts.id"), index=True)
     wakeel_id: Mapped[str] = mapped_column(ForeignKey("platform_accounts.id"), index=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
@@ -245,6 +251,14 @@ class CaseUpdate(Record, Base):
 
 class Attachment(Record, Base):
     __tablename__ = "platform_attachments"
+    __table_args__ = (
+        CheckConstraint(
+            "(CASE WHEN case_id IS NULL THEN 0 ELSE 1 END"
+            " + CASE WHEN relationship_id IS NULL THEN 0 ELSE 1 END"
+            " + CASE WHEN hiring_request_id IS NULL THEN 0 ELSE 1 END) = 1",
+            name="ck_platform_attachments_one_parent",
+        ),
+    )
     # Exactly one parent: a case, an engagement workspace or a hiring request.
     case_id: Mapped[str | None] = mapped_column(ForeignKey("platform_cases.id"), index=True)
     relationship_id: Mapped[str | None] = mapped_column(ForeignKey("platform_relationships.id"), index=True)
@@ -342,10 +356,16 @@ class HiringRequest(Record, Base):
     __table_args__ = (
         CheckConstraint("status IN ('PENDING','UNDER_DISCUSSION','ACCEPTED','REJECTED','CANCELLED')"),
         CheckConstraint("user_id <> wakeel_id"),
+        # The client and Wakeel of a request are those of its conversation.
+        ForeignKeyConstraint(
+            ["conversation_id", "user_id", "wakeel_id"],
+            ["platform_conversations.id", "platform_conversations.user_id", "platform_conversations.wakeel_id"],
+            name="fk_platform_hiring_requests_conversation_pair",
+        ),
     )
     user_id: Mapped[str] = mapped_column(ForeignKey("platform_accounts.id"), index=True)
     wakeel_id: Mapped[str] = mapped_column(ForeignKey("platform_accounts.id"), index=True)
-    conversation_id: Mapped[str] = mapped_column(ForeignKey("platform_conversations.id"))
+    conversation_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), index=True)
     relationship_id: Mapped[str | None] = mapped_column(ForeignKey("platform_relationships.id"))
     category: Mapped[str] = mapped_column(String(80))
     requirements: Mapped[str] = mapped_column(Text)
@@ -364,6 +384,12 @@ class Relationship(Record, Base):
     __tablename__ = "platform_relationships"
     __table_args__ = (
         CheckConstraint("status IN ('ACTIVE','TERMINATION_REQUESTED','UNDER_REVIEW','ENDED')"),
+        # The client and Wakeel of an engagement are those of its conversation.
+        ForeignKeyConstraint(
+            ["conversation_id", "user_id", "wakeel_id"],
+            ["platform_conversations.id", "platform_conversations.user_id", "platform_conversations.wakeel_id"],
+            name="fk_platform_relationships_conversation_pair",
+        ),
         Index(
             "uq_platform_relationships_open",
             "user_id",
@@ -375,8 +401,12 @@ class Relationship(Record, Base):
     )
     user_id: Mapped[str] = mapped_column(ForeignKey("platform_accounts.id"), index=True)
     wakeel_id: Mapped[str] = mapped_column(ForeignKey("platform_accounts.id"), index=True)
-    hiring_request_id: Mapped[str | None] = mapped_column(Uuid(as_uuid=False))
-    conversation_id: Mapped[str] = mapped_column(ForeignKey("platform_conversations.id"))
+    # use_alter: requests and engagements point at each other, so this key is added after both exist.
+    hiring_request_id: Mapped[str | None] = mapped_column(
+        ForeignKey("platform_hiring_requests.id", name="fk_platform_relationships_hiring_request", use_alter=True),
+        index=True,
+    )
+    conversation_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), index=True)
     status: Mapped[str] = mapped_column(String(24), default="ACTIVE", index=True)
     termination_requested_by: Mapped[str | None] = mapped_column(ForeignKey("platform_accounts.id"))
     termination_reason: Mapped[str] = mapped_column(Text, default="")

@@ -682,7 +682,6 @@ class LegalChunkProvision(Base):
         ForeignKeyConstraint(["source_span_id", "provision_id", "revision_id"],
                              ["provision_spans.id", "provision_spans.provision_id", "provision_spans.revision_id"],
                              name="fk_legal_chunk_provisions_source_span", ondelete="RESTRICT"),
-        UniqueConstraint("chunk_id", "ordinal", name="uq_legal_chunk_provisions_chunk_ordinal"),
         CheckConstraint("ordinal > 0", name="ck_legal_chunk_provisions_ordinal"),
         CheckConstraint(
             "(source_span_id IS NULL AND provision_char_start IS NULL AND provision_char_end IS NULL "
