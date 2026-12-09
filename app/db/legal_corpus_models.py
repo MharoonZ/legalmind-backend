@@ -486,26 +486,6 @@ class RevisionBlockCoverage(Base):
     reason: Mapped[str] = mapped_column(Text, nullable=False)
 
 
-class InstrumentRelation(Base):
-    __tablename__ = "instrument_relations"
-    __table_args__ = (
-        CheckConstraint("from_instrument_id <> to_instrument_id", name="ck_instrument_relations_distinct"),
-        CheckConstraint("relation_type IN ('made_under', 'amends', 'repeals', 'supersedes', 'related_to')", name="ck_instrument_relations_type"),
-        CheckConstraint("review_status IN ('proposed', 'reviewed', 'rejected')", name="ck_instrument_relations_status"),
-        CheckConstraint("review_status <> 'reviewed' OR (reviewed_by IS NOT NULL AND reviewed_at IS NOT NULL)", name="ck_instrument_relations_review_record"),
-    )
-
-    id: Mapped[UUID] = _id_column()
-    from_instrument_id: Mapped[UUID] = mapped_column(ForeignKey("legal_instruments.id", ondelete="RESTRICT"), nullable=False)
-    to_instrument_id: Mapped[UUID] = mapped_column(ForeignKey("legal_instruments.id", ondelete="RESTRICT"), nullable=False)
-    relation_type: Mapped[str] = mapped_column(String(20), nullable=False)
-    source_provision_id: Mapped[UUID | None] = mapped_column(ForeignKey("provisions.id", ondelete="RESTRICT"))
-    review_status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="proposed")
-    reviewed_by: Mapped[UUID | None] = mapped_column(ForeignKey("app_users.id", ondelete="RESTRICT"))
-    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    source_note: Mapped[str | None] = mapped_column(Text)
-
-
 class ReviewEvent(Base):
     """One reviewer action targeting an extraction or structured revision."""
 
@@ -720,8 +700,6 @@ Index("ix_provision_references_source", ProvisionReference.source_provision_id)
 Index("ix_instrument_relation_candidates_revision", InstrumentRelationCandidate.revision_id)
 Index("ix_instrument_relation_candidates_target", InstrumentRelationCandidate.candidate_instrument_id)
 Index("ix_revision_block_coverage_revision_status", RevisionBlockCoverage.revision_id, RevisionBlockCoverage.status)
-Index("ix_instrument_relations_from", InstrumentRelation.from_instrument_id)
-Index("ix_instrument_relations_to", InstrumentRelation.to_instrument_id)
 Index("ix_review_events_extraction", ReviewEvent.file_extraction_id)
 Index("ix_review_events_revision", ReviewEvent.corpus_revision_id)
 Index("ix_processing_jobs_status_lease", ProcessingJob.status, ProcessingJob.lease_until)

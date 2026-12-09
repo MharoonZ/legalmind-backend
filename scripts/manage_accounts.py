@@ -6,11 +6,11 @@ import getpass
 import secrets
 from datetime import timedelta
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from app.core.config import get_settings
 from app.db.session import Database
-from app.platform.models import Account, ResetToken, now
+from app.platform.models import Account, OtpChallenge, now
 from app.platform.security import audit, digest, hash_password
 
 
@@ -46,8 +46,18 @@ async def main():
                     if not user:
                         raise SystemExit("Account not found.")
                     token = secrets.token_urlsafe(48)
+                    expires = now() + timedelta(minutes=30)
+                    # An account has one recovery in progress; this one replaces it and needs no emailed code.
+                    await db.execute(delete(OtpChallenge).where(OtpChallenge.user_id == user.id))
                     db.add(
-                        ResetToken(user_id=user.id, token_hash=digest(token), expires_at=now() + timedelta(minutes=30))
+                        OtpChallenge(
+                            user_id=user.id,
+                            otp_hash=secrets.token_hex(32),
+                            expires_at=expires,
+                            used=True,
+                            reset_token_hash=digest(token),
+                            reset_expires_at=expires,
+                        )
                     )
                     audit(db, None, "reset_link_issued", user.id)
                     output.append("Deliver this one-use path privately after verifying the account owner's identity.")

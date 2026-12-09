@@ -10,7 +10,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Form, HTTPException, Query, Request, UploadFile
 from sqlalchemy import case as sql_case
-from sqlalchemy import func, or_, select
+from sqlalchemy import false, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import defer
 
@@ -262,7 +262,7 @@ async def summary(db, row, user):
         (
             await db.execute(
                 select(CasePayment.case_id, func.sum(CasePayment.amount))
-                .where(CasePayment.case_id.in_([c.id for c in cases] or [""]), CasePayment.status == "CONFIRMED")
+                .where(CasePayment.case_id.in_([c.id for c in cases]), CasePayment.status == "CONFIRMED")
                 .group_by(CasePayment.case_id)
             )
         ).all()
@@ -270,7 +270,7 @@ async def summary(db, row, user):
     pending = await db.scalar(
         select(func.count())
         .select_from(CasePayment)
-        .where(CasePayment.case_id.in_([c.id for c in cases] or [""]), CasePayment.status == "PENDING")
+        .where(CasePayment.case_id.in_([c.id for c in cases]), CasePayment.status == "PENDING")
     )
     totals = {}
     for item in cases:
@@ -360,8 +360,8 @@ async def relationship_detail(identifier: UUID, user: User, db: DB):
             .where(
                 or_(
                     Attachment.relationship_id == row.id,
-                    Attachment.case_id.in_(case_ids or [""]),
-                    Attachment.hiring_request_id == (row.hiring_request_id or ""),
+                    Attachment.case_id.in_(case_ids),
+                    (Attachment.hiring_request_id == row.hiring_request_id) if row.hiring_request_id else false(),
                 )
             )
             .order_by(Attachment.created_at.desc())

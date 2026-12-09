@@ -70,13 +70,6 @@ class WakeelProfile(Base):
     fees: Mapped[str] = mapped_column(String(200), default="")
 
 
-class ResetToken(Record, Base):
-    __tablename__ = "platform_reset_tokens"
-    user_id: Mapped[str] = mapped_column(ForeignKey("platform_accounts.id"), index=True)
-    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-
-
 class RateBucket(Base):
     __tablename__ = "platform_rate_buckets"
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
@@ -205,6 +198,14 @@ class Acceptance(Record, Base):
 
 class Case(Record, Base):
     __tablename__ = "platform_cases"
+    __table_args__ = (
+        # A case opened inside an engagement is for that engagement's client.
+        ForeignKeyConstraint(
+            ["relationship_id", "user_id"],
+            ["platform_relationships.id", "platform_relationships.user_id"],
+            name="fk_platform_cases_relationship_client",
+        ),
+    )
     agreement_id: Mapped[str | None] = mapped_column(ForeignKey("platform_agreements.id"), index=True)
     user_id: Mapped[str] = mapped_column(ForeignKey("platform_accounts.id"), index=True)
     wakeel_id: Mapped[str | None] = mapped_column(ForeignKey("platform_accounts.id"), index=True)
@@ -213,7 +214,7 @@ class Case(Record, Base):
     status: Mapped[str] = mapped_column(String(32), default="OPEN", index=True)
     important_date: Mapped[str | None] = mapped_column(String(10))
     # Matters opened inside a client-Wakeel engagement. Legacy cases keep NULL.
-    relationship_id: Mapped[str | None] = mapped_column(ForeignKey("platform_relationships.id"), index=True)
+    relationship_id: Mapped[str | None] = mapped_column(Uuid(as_uuid=False), index=True)
     proposed_by: Mapped[str | None] = mapped_column(ForeignKey("platform_accounts.id"))
     category: Mapped[str] = mapped_column(String(60), default="")
     subcategory: Mapped[str] = mapped_column(String(80), default="")
@@ -273,16 +274,6 @@ class Attachment(Record, Base):
     size: Mapped[int] = mapped_column(Integer, default=0)
 
 
-class Review(Record, Base):
-    __tablename__ = "platform_reviews"
-    __table_args__ = (UniqueConstraint("agreement_id", "author_id"), CheckConstraint("rating >= 1 AND rating <= 5"))
-    agreement_id: Mapped[str] = mapped_column(ForeignKey("platform_agreements.id"), index=True)
-    author_id: Mapped[str] = mapped_column(ForeignKey("platform_accounts.id"))
-    subject_id: Mapped[str] = mapped_column(ForeignKey("platform_accounts.id"), index=True)
-    rating: Mapped[int] = mapped_column(Integer)
-    body: Mapped[str] = mapped_column(Text)
-
-
 class Notification(Record, Base):
     __tablename__ = "platform_notifications"
     __table_args__ = (Index("ix_platform_notifications_user_unread", "user_id", "read_at"),)
@@ -329,13 +320,24 @@ class AgreementDraft(Base):
 
 
 class OtpChallenge(Record, Base):
+    """One password recovery in progress: the emailed code, then the reset token it earns."""
+
     __tablename__ = "platform_otp_challenges"
+    __table_args__ = (
+        CheckConstraint(
+            "reset_token_hash IS NULL OR (used AND user_id IS NOT NULL AND reset_expires_at IS NOT NULL)",
+            name="ck_platform_otp_challenges_reset_token",
+        ),
+    )
     # NULL marks a decoy for an unknown address, so both paths behave identically.
     user_id: Mapped[str | None] = mapped_column(ForeignKey("platform_accounts.id"), unique=True)
     otp_hash: Mapped[str] = mapped_column(String(64))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     used: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Set once the code is verified (or by an administrator): the one-use token that may set a new password.
+    reset_token_hash: Mapped[str | None] = mapped_column(String(64), unique=True)
+    reset_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class MailOutbox(Record, Base):
@@ -384,6 +386,8 @@ class Relationship(Record, Base):
     __tablename__ = "platform_relationships"
     __table_args__ = (
         CheckConstraint("status IN ('ACTIVE','TERMINATION_REQUESTED','UNDER_REVIEW','ENDED')"),
+        # Lets a case prove that its client is the client of its engagement.
+        UniqueConstraint("id", "user_id", name="uq_platform_relationships_client"),
         # The client and Wakeel of an engagement are those of its conversation.
         ForeignKeyConstraint(
             ["conversation_id", "user_id", "wakeel_id"],
@@ -463,19 +467,26 @@ class CaseDeadline(Record, Base):
 
 
 class Rating(Record, Base):
-    """Client ratings: one per closed case and one per ended engagement."""
+    """Feedback about the other party: one per closed case, ended engagement or completed agreement."""
 
     __tablename__ = "platform_ratings"
     __table_args__ = (
         UniqueConstraint("author_id", "case_id"),
         UniqueConstraint("author_id", "relationship_id"),
+        UniqueConstraint("author_id", "agreement_id", name="uq_platform_ratings_author_agreement"),
         CheckConstraint("overall >= 1 AND overall <= 5"),
-        CheckConstraint("(case_id IS NULL) <> (relationship_id IS NULL)"),
+        CheckConstraint(
+            "(CASE WHEN case_id IS NULL THEN 0 ELSE 1 END"
+            " + CASE WHEN relationship_id IS NULL THEN 0 ELSE 1 END"
+            " + CASE WHEN agreement_id IS NULL THEN 0 ELSE 1 END) = 1",
+            name="ck_platform_ratings_one_subject",
+        ),
     )
     author_id: Mapped[str] = mapped_column(ForeignKey("platform_accounts.id"))
     subject_id: Mapped[str] = mapped_column(ForeignKey("platform_accounts.id"), index=True)
     case_id: Mapped[str | None] = mapped_column(ForeignKey("platform_cases.id"), index=True)
     relationship_id: Mapped[str | None] = mapped_column(ForeignKey("platform_relationships.id"), index=True)
+    agreement_id: Mapped[str | None] = mapped_column(ForeignKey("platform_agreements.id"), index=True)
     overall: Mapped[int] = mapped_column(Integer)
     scores: Mapped[dict] = mapped_column(JSON, default=dict)
     body: Mapped[str] = mapped_column(Text, default="")

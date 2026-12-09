@@ -14,7 +14,7 @@ from app.platform.models import (
     Conversation,
     Notification,
     Report,
-    Review,
+    Rating,
     WakeelProfile,
     now,
 )
@@ -110,13 +110,13 @@ async def rate(body: ReviewIn, user: User, db: DB):
     item, thread = await agreement(db, body.agreement_id, user, lock=True)
     if item.status != "COMPLETED":
         raise HTTPException(409, "Reviews are available after both parties confirm completion.")
-    if await db.scalar(select(Review.id).where(Review.agreement_id == item.id, Review.author_id == user.id)):
+    if await db.scalar(select(Rating.id).where(Rating.agreement_id == item.id, Rating.author_id == user.id)):
         raise HTTPException(409, "You have already reviewed this engagement.")
-    row = Review(
+    row = Rating(
         agreement_id=item.id,
         author_id=user.id,
         subject_id=other_party(thread, user),
-        rating=body.rating,
+        overall=body.rating,
         body=body.body,
     )
     db.add(row)
@@ -124,7 +124,16 @@ async def rate(body: ReviewIn, user: User, db: DB):
     directory_changed(db)
     invalidate(db, [row.subject_id], "/reviews")
     audit(db, user, "review_added", row.id)
-    return dump(row)
+    # The response keeps the shape it had when agreement reviews had their own table.
+    return {
+        "id": row.id,
+        "created_at": row.created_at,
+        "agreement_id": row.agreement_id,
+        "author_id": row.author_id,
+        "subject_id": row.subject_id,
+        "rating": row.overall,
+        "body": row.body,
+    }
 
 
 @router.post("/reports", status_code=201)
@@ -211,7 +220,7 @@ async def records(kind: str, user: User, db: DB, offset: Offset = 0):
     model = next(m.class_ for m in models.Base.registry.mappers if m.class_.__tablename__ == table)
     rows = (await db.scalars(select(model).order_by(model.created_at.desc()).offset(offset).limit(100))).all()
     ids = {getattr(r, c) for r in rows for c in ("user_id", "wakeel_id", "creator_id") if getattr(r, c, None)}
-    people = dict((await db.execute(select(Account.id, Account.name).where(Account.id.in_(ids or [""])))).all())
+    people = dict((await db.execute(select(Account.id, Account.name).where(Account.id.in_(ids)))).all())
     audit(db, user, "admin_records_viewed", None, kind)
     return {
         "rows": [{c: getattr(r, c) for c in columns} for r in rows],

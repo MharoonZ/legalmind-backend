@@ -270,7 +270,12 @@ def test_complete_workflow_and_ownership(platform):
     contract = action(client, contract, wt, "request_closure")
     contract = action(client, contract, ut, "confirm_closure")
     assert contract["status"] == "COMPLETED"
-    post(client, "/reviews", ut, {"agreement_id": contract["id"], "rating": 5, "body": "Helpful service"}, 201)
+    review = post(client, "/reviews", ut, {"agreement_id": contract["id"], "rating": 5, "body": "Helpful service"}, 201)
+    # Agreement reviews are stored with the other ratings; the API keeps the shape it always had.
+    assert set(review) == {"id", "created_at", "agreement_id", "author_id", "subject_id", "rating", "body"}
+    assert (review["agreement_id"], review["rating"], review["body"]) == (contract["id"], 5, "Helpful service")
+    listed = request(client, "GET", "/reviews", wt).json()
+    assert [(r["id"], r["rating"], r["kind"], r["scores"]) for r in listed] == [(review["id"], 5, "agreement", {})]
     assert (
         request(
             client, "POST", "/reviews", ut, json={"agreement_id": contract["id"], "rating": 5, "body": "Duplicate"}
@@ -336,7 +341,7 @@ def test_guest_ask_is_public_and_not_saved(platform):
         async with platform.app.state.db.session() as db:
             return list((await db.scalars(select(Chat))).all())
 
-    assert asyncio.run(count()) == []
+    assert platform.portal.call(count) == []
 
 
 def test_model_alias_keeps_distinct_fallback():

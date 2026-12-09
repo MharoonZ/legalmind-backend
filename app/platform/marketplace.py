@@ -5,7 +5,7 @@ from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from app.platform.common import Offset, conversation, dump, other_party
-from app.platform.models import Account, Conversation, Message, Preparation, Rating, Review, WakeelProfile, now
+from app.platform.models import Account, Conversation, Message, Preparation, Rating, WakeelProfile, now
 from app.platform.schemas import PreparationAction, PreparationIn, SendMessage, StartConversation
 from app.platform.security import DB, User, audit, notify, require_role
 from app.platform.events import queue_event
@@ -14,15 +14,10 @@ router = APIRouter(tags=["Wakeel discovery and messaging"])
 
 
 def all_ratings():
-    """Average of agreement reviews, case ratings and engagement ratings per Wakeel."""
-    scores = (
-        select(Review.subject_id.label("subject_id"), Review.rating.label("score"))
-        .union_all(select(Rating.subject_id, Rating.overall))
-        .subquery()
-    )
+    """Average of agreement, case and engagement ratings per Wakeel."""
     return (
-        select(scores.c.subject_id, func.avg(scores.c.score).label("rating"), func.count().label("reviews"))
-        .group_by(scores.c.subject_id)
+        select(Rating.subject_id, func.avg(Rating.overall).label("rating"), func.count().label("reviews"))
+        .group_by(Rating.subject_id)
         .subquery()
     )
 
@@ -97,31 +92,22 @@ async def wakeel(identifier: UUID, db: DB):
 
 async def public_reviews(db, subject_id, limit=100):
     """Published feedback without author identities."""
-    reviews = (
-        await db.scalars(
-            select(Review).where(Review.subject_id == subject_id).order_by(Review.created_at.desc()).limit(limit)
-        )
-    ).all()
     ratings = (
         await db.scalars(
             select(Rating).where(Rating.subject_id == subject_id).order_by(Rating.created_at.desc()).limit(limit)
         )
     ).all()
-    rows = [
-        {"id": r.id, "rating": r.rating, "body": r.body, "created_at": r.created_at, "kind": "agreement", "scores": {}}
-        for r in reviews
-    ] + [
+    return [
         {
             "id": r.id,
             "rating": r.overall,
             "body": r.body,
             "created_at": r.created_at,
-            "kind": "case" if r.case_id else "engagement",
-            "scores": r.scores,
+            "kind": "agreement" if r.agreement_id else "case" if r.case_id else "engagement",
+            "scores": r.scores or {},
         }
         for r in ratings
     ]
-    return sorted(rows, key=lambda row: row["created_at"], reverse=True)[:limit]
 
 
 @router.get("/conversations")

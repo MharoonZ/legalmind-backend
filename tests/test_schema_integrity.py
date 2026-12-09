@@ -28,6 +28,15 @@ def test_models_declare_the_reviewed_constraints():
     assert "uq_legal_chunk_provisions_chunk_ordinal" not in uniques
 
 
+def test_consolidated_tables_are_gone_and_their_rules_remain():
+    tables = Base.metadata.tables
+    assert not {"platform_reviews", "platform_reset_tokens", "instrument_relations"} & set(tables)
+    ratings = {c.name for c in tables["platform_ratings"].constraints}
+    assert {"ck_platform_ratings_one_subject", "uq_platform_ratings_author_agreement"} <= ratings
+    assert "ck_platform_otp_challenges_reset_token" in {c.name for c in tables["platform_otp_challenges"].constraints}
+    assert (("relationship_id", "user_id"), "platform_relationships") in _foreign_keys("platform_cases")
+
+
 @pytest.mark.skipif(not URL, reason="LEGALMIND_TEST_DATABASE_URL is not set")
 def test_the_database_refuses_rows_that_break_them():
     import asyncpg

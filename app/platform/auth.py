@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
-from app.platform.models import Account, OtpChallenge, ResetToken, WakeelProfile, now
+from app.platform.models import Account, OtpChallenge, WakeelProfile, now
 from app.platform.schemas import EmailPreferences, Login, PasswordChange, Profile, Register, ResetPassword
 from app.platform.security import (
     COOKIE,
@@ -164,7 +164,6 @@ async def password(body: PasswordChange, request: Request, response: Response, u
     user.password_hash = await asyncio.to_thread(hash_password, body.password)
     await revoke_sessions(db, user_id=user.id)
     await new_session(db, user, response)
-    await db.execute(delete(ResetToken).where(ResetToken.user_id == user.id))
     await db.execute(delete(OtpChallenge).where(OtpChallenge.user_id == user.id))
     await enqueue(db, user.id, "security", "Your LegalMind password was changed")
     audit(db, user, "password_changed", user.id)
@@ -174,28 +173,24 @@ async def password(body: PasswordChange, request: Request, response: Response, u
 @router.post("/reset")
 async def reset(body: ResetPassword, request: Request, db: DB):
     await throttle(request, "reset", request.client.host, 10)
-    token = await db.scalar(select(ResetToken).where(ResetToken.token_hash == digest(body.token)))
-    if not token or token.expires_at.replace(tzinfo=UTC) <= now():
-        raise HTTPException(400, "Your password reset session has expired. Please request a new verification code.")
+    expired = "Your password reset session has expired. Please request a new verification code."
+    by_token = select(OtpChallenge).where(OtpChallenge.reset_token_hash == digest(body.token))
+    token = await db.scalar(by_token)
+    if not token or token.reset_expires_at.replace(tzinfo=UTC) <= now():
+        raise HTTPException(400, expired)
     user = await db.scalar(select(Account).where(Account.id == token.user_id).with_for_update())
     if not user or not user.active:
-        raise HTTPException(400, "Your password reset session has expired. Please request a new verification code.")
+        raise HTTPException(400, expired)
     # Recheck after the account lock: another reset may have consumed the token.
-    token = await db.scalar(
-        select(ResetToken)
-        .where(ResetToken.token_hash == digest(body.token))
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
-    if not token or token.expires_at.replace(tzinfo=UTC) <= now():
-        raise HTTPException(400, "Your password reset session has expired. Please request a new verification code.")
+    token = await db.scalar(by_token.with_for_update().execution_options(populate_existing=True))
+    if not token or token.reset_expires_at.replace(tzinfo=UTC) <= now():
+        raise HTTPException(400, expired)
     check_new_password(body.password, user)
     if await password_matches(body.password, user.password_hash):
         raise HTTPException(422, "Choose a password different from your current one.")
     user.password_hash = await asyncio.to_thread(hash_password, body.password)
     # Policy: a reset signs the account out everywhere and voids every pending recovery artefact.
     await revoke_sessions(db, user_id=user.id)
-    await db.execute(delete(ResetToken).where(ResetToken.user_id == user.id))
     await db.execute(delete(OtpChallenge).where(OtpChallenge.user_id == user.id))
     await enqueue(
         db,

@@ -1,13 +1,12 @@
 """Regression checks for session and workflow boundaries."""
 
-import asyncio
 from datetime import timedelta
 from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
 
-from app.platform.models import ResetToken, Session, now
+from app.platform.models import OtpChallenge, Session, now
 from app.platform.security import digest
 from tests.test_platform import action, admin_token, engagement, post, register, request, terms
 from tests.test_platform import platform as platform_fixture
@@ -25,13 +24,18 @@ def test_expired_session_and_single_use_reset(platform):
             session = await db.scalar(select(Session).where(Session.token_hash == digest(token)))
             session.expires_at = now() - timedelta(seconds=1)
             db.add(
-                ResetToken(
-                    user_id=user["id"], token_hash=digest(reset_secret), expires_at=now() + timedelta(minutes=30)
+                OtpChallenge(
+                    user_id=user["id"],
+                    otp_hash="0" * 64,
+                    expires_at=now() + timedelta(minutes=30),
+                    used=True,
+                    reset_token_hash=digest(reset_secret),
+                    reset_expires_at=now() + timedelta(minutes=30),
                 )
             )
             await db.commit()
 
-    asyncio.run(expire_and_issue())
+    client.portal.call(expire_and_issue)
     assert request(client, "GET", "/auth/me", token).status_code == 401
     post(client, "/auth/reset", None, {"token": reset_secret, "password": "replacement-password"})
     assert (

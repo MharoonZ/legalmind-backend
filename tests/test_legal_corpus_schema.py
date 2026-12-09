@@ -19,7 +19,7 @@ from app.db import models  # noqa: F401 - registers the legacy tables
 
 HAROON_TABLES = {
     "app_users", "jurisdictions", "categories", "legal_instruments",
-    "instrument_categories", "instrument_relations", "legal_versions",
+    "instrument_categories", "legal_versions",
     "legal_files", "legal_file_assignments", "file_extractions", "file_pages", "file_blocks",
     "corpus_revisions", "revision_sources", "provisions", "provision_spans",
     "provision_references", "source_note_marker_links", "instrument_relation_candidates",
@@ -101,6 +101,9 @@ def _foreign_keys(table):
 
 def test_haroon_migration_matches_orm_metadata(monkeypatch):
     migrated, indexes, statements = _migration_schema(monkeypatch)
+    # Migration 20261209_26 dropped this table, which no code ever wrote.
+    migrated.remove(migrated.tables["instrument_relations"])
+    indexes = {index for index in indexes if index[1] != "instrument_relations"}
     assert set(migrated.tables) == HAROON_TABLES
 
     for name in HAROON_TABLES:

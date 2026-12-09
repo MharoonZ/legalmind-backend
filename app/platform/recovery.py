@@ -27,7 +27,7 @@ from sqlalchemy import delete, select, text
 from app.api.deps import get_database
 from app.core.config import get_settings
 from app.platform.mail import enqueue, otp_digest, otp_value, recovery_problems
-from app.platform.models import Account, OtpChallenge, ResetToken, now
+from app.platform.models import Account, OtpChallenge, now
 from app.platform.schemas import EmailInput, OtpResend, OtpVerify
 from app.platform.security import DB, audit, digest, throttle
 
@@ -86,7 +86,6 @@ async def issue(body, request: Request, db):
     if user:
         # A new code always invalidates the previous one.
         await db.execute(delete(OtpChallenge).where(OtpChallenge.user_id == user.id))
-        await db.execute(delete(ResetToken).where(ResetToken.user_id == user.id))
         code = otp_value(identifier, user.id, settings)
         db.add(
             OtpChallenge(
@@ -161,8 +160,9 @@ async def verify_otp(body: OtpVerify, request: Request, db: DB):
             "otp_incorrect", "The verification code is incorrect. Please try again.", attempts_remaining=remaining
         )
     row.used = True
-    await db.execute(delete(ResetToken).where(ResetToken.user_id == user.id))
+    # The verified challenge carries the reset token; an account has one challenge, so one token.
     token = secrets.token_urlsafe(32)
-    db.add(ResetToken(user_id=user.id, token_hash=digest(token), expires_at=now() + timedelta(minutes=10)))
+    row.reset_token_hash = digest(token)
+    row.reset_expires_at = now() + timedelta(minutes=10)
     audit(db, user, "password_reset_verified", user.id)
     return {"token": token, "expires_in": 600}

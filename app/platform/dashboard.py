@@ -225,7 +225,7 @@ async def documents(user: User, db: DB, offset: Offset = 0):
     people = dict(
         (
             await db.execute(
-                select(Account.id, Account.name).where(Account.id.in_({f.uploader_id for f, _ in rows} or [""]))
+                select(Account.id, Account.name).where(Account.id.in_(list({f.uploader_id for f, _ in rows})))
             )
         ).all()
     )
