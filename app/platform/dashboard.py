@@ -34,7 +34,11 @@ router = APIRouter(tags=["dashboard, documents and calendar"])
 
 
 def mine(model, user):
-    return or_(model.user_id == user.id, model.wakeel_id == user.id)
+    party = or_(model.user_id == user.id, model.wakeel_id == user.id)
+    if model is Case:
+        # A draft is private to its author until it is submitted.
+        return and_(party, or_(Case.status != "DRAFT", Case.proposed_by == user.id, Case.proposed_by.is_(None)))
+    return party
 
 
 def count(*conditions, source):

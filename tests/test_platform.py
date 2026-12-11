@@ -22,6 +22,8 @@ class TestDatabase:
 
     def __init__(self, url):
         self.engine = create_async_engine(url)
+        # Like app.db.session.Database: rate-limit counters use a pool of their own.
+        self.limiter_engine = create_async_engine(url)
         self.factory = async_sessionmaker(self.engine, expire_on_commit=False)
 
     @asynccontextmanager
@@ -72,6 +74,7 @@ def platform(tmp_path):
         app.state.services = SimpleNamespace(qa=TestQA(), ask_slots=asyncio.Semaphore(2))
         yield
         await app.state.realtime.stop()
+        await database.limiter_engine.dispose()
         await database.engine.dispose()
 
     app.router.lifespan_context = lifespan

@@ -248,7 +248,9 @@ async def announce(body: Announcement, user: User, db: DB):
         query = query.where(Account.role == body.audience)
     recipients = (await db.scalars(query.limit(5000))).all()
     db.add_all([Notification(user_id=uid, title=body.title, href="/notifications") for uid in recipients])
-    invalidate(db, list(recipients), "/notifications", "/dashboard")
+    # One event per 100 recipients: a NOTIFY payload must stay under 8000 bytes.
+    for start in range(0, len(recipients), 100):
+        invalidate(db, list(recipients[start : start + 100]), "/notifications", "/dashboard")
     audit(db, user, "admin_announcement", None, f"{body.audience}: {body.title}")
     return {"sent": len(recipients)}
 

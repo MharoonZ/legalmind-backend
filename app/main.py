@@ -129,6 +129,7 @@ def create_app() -> FastAPI:
 
     # Database failures never reach the client as stack traces or SQL text.
     from sqlalchemy.exc import DBAPIError, IntegrityError
+    from sqlalchemy.exc import TimeoutError as PoolTimeout
 
     def log_failure(request: Request, exc: Exception) -> None:
         route = request.scope.get("route")
@@ -150,7 +151,8 @@ def create_app() -> FastAPI:
         )
 
     @app.exception_handler(DBAPIError)
-    async def database_unavailable(request: Request, exc: DBAPIError) -> JSONResponse:
+    @app.exception_handler(PoolTimeout)  # no pooled connection became free in time
+    async def database_unavailable(request: Request, exc: DBAPIError | PoolTimeout) -> JSONResponse:
         log_failure(request, exc)
         return JSONResponse(
             status_code=503,

@@ -77,6 +77,18 @@ class Database:
             hide_parameters=True,
             connect_args=connect_args,
         )
+        # Rate-limit counters commit on a connection of their own. A separate small pool
+        # keeps them from waiting behind the request transactions that hold the pool above.
+        self.limiter_engine: AsyncEngine = create_async_engine(
+            settings.database_url,
+            pool_size=2,
+            max_overflow=2,
+            pool_timeout=settings.db_pool_timeout,
+            pool_recycle=settings.db_pool_recycle,
+            pool_pre_ping=True,
+            hide_parameters=True,
+            connect_args=connect_args,
+        )
         self._session_factory = async_sessionmaker(
             self.engine, expire_on_commit=False, class_=AsyncSession
         )
@@ -133,5 +145,6 @@ class Database:
 
     async def dispose(self) -> None:
         """Close all pooled connections (called once on shutdown)."""
+        await self.limiter_engine.dispose()
         await self.engine.dispose()
         logger.info("Database pool closed")

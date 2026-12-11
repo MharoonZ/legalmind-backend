@@ -7,7 +7,7 @@ from sqlalchemy import and_, or_, select
 from app.api.deps import SettingsDep, enforce_rate_limit, get_services
 from app.api.routes.qa import ask
 from app.platform.models import Chat, ChatMessage, now
-from app.platform.schemas import ChatAsk, GuestImport
+from app.platform.schemas import ChatAsk, GuestImport, parse
 from app.platform.security import DB, User
 from app.platform.common import Offset, dump
 from app.platform.events import queue_event
@@ -145,13 +145,14 @@ async def answer(
     ).all()
     history = []
     for message in reversed(previous):
-        history.extend(
-            [
-                ConversationTurn(role="user", content=message.question),
-                ConversationTurn(role="assistant", content=message.response["answer"][:8000]),
-            ]
-        )
-    result = await ask(AskIn(question=body.question, history=history, law=body.law), settings, services)
+        history.append(ConversationTurn(role="user", content=message.question))
+        # An imported transcript may hold a blank answer, which is not a turn.
+        answered = str(message.response.get("answer") or "").strip()[:8000]
+        if answered:
+            history.append(ConversationTurn(role="assistant", content=answered))
+    # Checked like POST /ask, so a question it would refuse is a 422 here too.
+    asked = parse(AskIn, {"question": body.question, "history": history, "law": body.law or None})
+    result = await ask(asked, settings, services)
     payload = json.loads(result.body)
     if result.status_code != 200:
         raise HTTPException(503, payload.get("answer", "The answer service is unavailable."))

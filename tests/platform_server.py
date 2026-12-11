@@ -127,6 +127,7 @@ async def lifespan(app):
         await titles.stop()
         await app.state.realtime.stop()
         await app.state.services.aclose()
+        await db.limiter_engine.dispose()
         await db.engine.dispose()
 
 

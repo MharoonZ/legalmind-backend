@@ -467,6 +467,7 @@ class Announcement(Input):
 class CaseNote(Input):
     note: str = Field(min_length=3, max_length=8000)
     status: Literal[
+        "ACCEPTED",
         "ACTIVE",
         "AWAITING_CLIENT_INFORMATION",
         "AWAITING_WAKEEL_ACTION",

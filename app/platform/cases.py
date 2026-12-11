@@ -64,7 +64,8 @@ router = APIRouter(prefix="/cases", tags=["case management"])
 async def owned(db, identifier, user, lock=True):
     query = select(Case).where(Case.id == str(identifier), or_(Case.user_id == user.id, Case.wakeel_id == user.id))
     row = await db.scalar(query.with_for_update() if lock else query)
-    if not row:
+    # A draft is private to its author until it is submitted.
+    if not row or (row.status == "DRAFT" and row.proposed_by and row.proposed_by != user.id):
         raise HTTPException(404, "Case not found.")
     return row
 
@@ -585,6 +586,9 @@ async def assign(identifier: UUID, body: CaseAssignment, user: User, db: DB):
     row = await owned(db, identifier, user)
     if user.id != row.user_id:
         raise HTTPException(403, "Only the case owner can assign a Wakeel.")
+    # An engagement case stays with its engaged Wakeel, and a finished case takes no new one.
+    if row.relationship_id or row.status in TERMINAL:
+        raise HTTPException(409, "A Wakeel cannot be assigned to an engagement case or to a finished case.")
     wakeel = await db.get(Account, str(body.wakeel_id))
     if not wakeel or not wakeel.active:
         raise HTTPException(404, "Wakeel not found.")
@@ -631,6 +635,11 @@ async def upload(
     attachment = await store_file(db, file, user, title=title, kind=kind, description=description, case_id=row.id)
     history(db, row, user, "Document uploaded: " + attachment.title, None, "document")
     audit(db, user, "attachment_uploaded", attachment.id)
+    if row.status == "DRAFT" and row.proposed_by:
+        # Still private to its author: the other party is not told.
+        row.updated_at = now()
+        invalidate(db, [user.id], "/documents", f"/cases/{row.id}")
+        return file_dump(attachment)
     invalidate(db, [uid for uid in (row.user_id, row.wakeel_id) if uid], "/documents")
     await changed(db, row, user, "New case document")
     return file_dump(attachment)

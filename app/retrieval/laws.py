@@ -299,8 +299,10 @@ class LawResolver:
             cursor = position - 1
             while cursor >= 0 and len(window) < _MAX_WINDOW:
                 current = tokens[cursor]
-                if _SENTENCE_BREAK & set(text[current.end:tokens[cursor + 1].start]):
-                    break               # a law name does not span sentences
+                gap_start, gap_end = current.end, tokens[cursor + 1].start
+                if _SENTENCE_BREAK & set(text[gap_start:gap_end]) or any(
+                        start < gap_end and end > gap_start for start, end in exclude):
+                    break               # a law name does not span sentences or a provision reference
                 if _is_year(current.text):
                     year = year or current.text
                 elif current.text.isdigit() or current.text in _BOUNDARY:

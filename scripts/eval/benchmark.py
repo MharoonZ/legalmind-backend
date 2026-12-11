@@ -14,13 +14,15 @@ Every question is put to two systems:
 
 What is measured, for each system where it applies:
 
-* retrieval: rank of the provision that answers the question (hit@1/3/5, MRR), milliseconds;
-* citation: whether the right section is cited, and whether each quotation
-  really appears in the published statute (checked by string matching, no model);
+* retrieval: where the provisions that answer the question are ranked
+  (precision@k, recall@k, hit@k, MRR, nDCG; see ``scripts/eval/metrics.py``), milliseconds;
+* citation: whether the right section is cited, whether each quotation really
+  appears in the published statute and in the passage it is attributed to, and
+  whether the cited page is a page of that passage (string matching, no model);
 * correctness: a grading model compares the answer with the statute text;
 * fabrication: questions about sections and Acts that do not exist;
 * overlap with the statute: ROUGE-1, ROUGE-L, BLEU and token F1;
-* response time, tokens and cost.
+* response time (whole request and each pipeline stage), tokens and cost.
 
 Reports are written to ``reports/benchmark-<time>/``: ``summary.md`` (tables),
 ``summary.json`` and ``results.json`` (every question, answer and grade).
@@ -42,6 +44,8 @@ from collections import Counter, defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
 from time import perf_counter
+
+from scripts.eval.metrics import KS, first_relevant_rank, ranking_summary
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CASES = ROOT / "data" / "benchmark_questions.json"
@@ -223,6 +227,49 @@ def quote_check(quotes: list[str], corpus: str) -> dict:
     return {"quotes": len(checked), "verbatim": found}
 
 
+def ranked_provisions(candidates, snapshot) -> list[tuple[str, str]]:
+    """The retrieved passages as distinct provisions ``(law title, label)``, best first."""
+    seen, ordered = set(), []
+    for candidate in candidates:
+        chunk = candidate.chunk
+        key = (chunk.instrument_id, chunk.root_provision_id)
+        if key not in seen:
+            seen.add(key)
+            ordered.append((snapshot.instruments[chunk.instrument_id].title, chunk.label or ""))
+    return ordered
+
+
+def is_expected(title: str, label: str, expected) -> bool:
+    return any(fragment in title and label == wanted for fragment, wanted in expected)
+
+
+def expected_in_publication(snapshot, expected) -> int:
+    """How many of the labelled provisions the publication actually holds."""
+    held = {(snapshot.instruments[chunk.instrument_id].title, chunk.label or "") for chunk in snapshot.chunks}
+    return sum(any(fragment in title and label == wanted for title, label in held) for fragment, wanted in expected)
+
+
+def citation_check(citations: list[dict], snapshot) -> dict:
+    """Is each quotation in the passage it is attributed to, and is its page a page of that passage?"""
+    by_id = {str(chunk.id): chunk for chunk in snapshot.chunks}
+    located = in_passage = page_checked = page_ok = 0
+    for citation in citations:
+        chunk = by_id.get(str(citation.get("chunk_id")))
+        if chunk is None:
+            continue
+        whole = normal(" ".join(part.text for part in snapshot.chunks
+                                if part.instrument_id == chunk.instrument_id
+                                and part.root_provision_id == chunk.root_provision_id))
+        if len(tokens(citation.get("quote", ""))) >= 5:
+            located += 1
+            in_passage += normal(citation["quote"]) in whole
+        if citation.get("page_index") is not None:
+            page_checked += 1
+            page_ok += citation["page_index"] in {segment.page_index for segment in chunk.segments}
+    return {"quotes_located": located, "quotes_in_cited_provision": in_passage,
+            "pages_checked": page_checked, "pages_consistent": page_ok}
+
+
 def cites_expected(pairs: list[tuple[str, str]], expected) -> bool:
     return any(fragment.lower() in (law or "").lower() and re.sub(r"\W", "", str(section or "")).lower()
                .removeprefix("section").removeprefix("sec").removeprefix("s") == re.sub(r"\W", "", label).lower()
@@ -341,17 +388,14 @@ async def run(args) -> int:
             started = perf_counter()
             found = await services.retrieval.retrieve(case["question"])
             row["retrieval_ms"] = round((perf_counter() - started) * 1000, 1)
-            rank, roots = None, []
-            for candidate in found.candidates:
-                key = (candidate.chunk.instrument_id, candidate.chunk.root_provision_id)
-                if key not in roots:
-                    roots.append(key)
-                title = snapshot.instruments[candidate.chunk.instrument_id].title
-                if any(fragment in title and (candidate.chunk.label or "") == label
-                       for fragment, label in case["expected"]):
-                    rank = len(roots)
-                    break
+            provisions = ranked_provisions(found.candidates, snapshot)
+            relevance = [is_expected(title, label, case["expected"]) for title, label in provisions]
+            rank = first_relevant_rank(relevance)
             row["retrieval_rank"], row["retrieval_status"] = rank, found.status
+            row["retrieval_mode"] = "exact" if found.analysis and found.analysis.has_reference else "hybrid"
+            row["retrieved"] = [f"{title} | {label}" for title, label in provisions]
+            row["relevance"] = relevance
+            row["relevant_total"] = expected_in_publication(snapshot, case["expected"])
             if not args.retrieval_only:
                 if "legalmind" in systems:
                     async def ask_legalmind(case=case):
@@ -385,6 +429,7 @@ async def run(args) -> int:
                              "cited": [f"{c['law']} | {c.get('label')} | p{c.get('page_index')}" for c in citations],
                              "cites_expected": cites_expected([(c["law"], c.get("label")) for c in citations], case["expected"]),
                              **quote_check([c.get("quote", "") for c in citations], corpus),
+                             **citation_check(citations, snapshot),
                              "stage_ms": {key: round(value) for key, value in timings.items()}}
                     if gold and answered:
                         entry["text"] = text_metrics(entry["answer"], gold)
@@ -450,7 +495,6 @@ async def run(args) -> int:
 def summarise(rows, systems, args, snapshot, model) -> dict:
     answerable = [row for row in rows if not row["trap"]]
     english = [row for row in answerable if row["category"] in {"natural", "lookup"}]
-    ranks = [row["retrieval_rank"] for row in answerable]
     summary = {
         "run": {"at": datetime.now(UTC).isoformat(timespec="seconds"), "publication": str(snapshot.id),
                 "laws": len(snapshot.instruments), "passages": len(snapshot.chunks),
@@ -459,19 +503,15 @@ def summarise(rows, systems, args, snapshot, model) -> dict:
                 "seed": args.seed,
                 "questions": len(rows), "by_category": dict(Counter(row["category"] for row in rows))},
         "retrieval": {
-            "questions": len(answerable),
-            **{f"hit_at_{k}": rate(sum(rank is not None and rank <= k for rank in ranks), len(ranks)) for k in (1, 3, 5)},
-            "mrr": round(sum(1 / rank for rank in ranks if rank) / len(ranks), 4) if ranks else None,
+            **ranking_summary([(row["relevance"], row["relevant_total"]) for row in answerable]),
             "median_ms": percentile([row["retrieval_ms"] for row in rows], 0.5),
             "p95_ms": percentile([row["retrieval_ms"] for row in rows], 0.95),
             # Plain-language questions are the ones that need the embedding model.
             "median_ms_plain_language": percentile([row["retrieval_ms"] for row in rows
                                                     if row["category"] in {"natural", "robustness"}], 0.5),
-            "by_category": {category: {
-                "questions": len(group), "hit_at_1": rate(sum(r["retrieval_rank"] == 1 for r in group), len(group)),
-                "hit_at_5": rate(sum((r["retrieval_rank"] or 99) <= 5 for r in group), len(group))}
-                for category in sorted({row["category"] for row in answerable})
-                for group in [[row for row in answerable if row["category"] == category]]},
+            "by_category": {category: ranking_summary([(r["relevance"], r["relevant_total"]) for r in group])
+                            for category in sorted({row["category"] for row in answerable})
+                            for group in [[row for row in answerable if row["category"] == category]]},
         },
         "systems": {},
     }
@@ -505,6 +545,13 @@ def summarise(rows, systems, args, snapshot, model) -> dict:
             "quotations": {"checked": quotes, "verbatim_in_statute": sum(entry["verbatim"] for entry in real + trap),
                            "verbatim_rate": rate(sum(entry["verbatim"] for entry in real + trap), quotes),
                            "not_in_statute_rate": rate(quotes - sum(entry["verbatim"] for entry in real + trap), quotes)},
+            "citations": {
+                "count": sum(entry["citations"] for entry in real + trap),
+                "quotes_in_cited_provision_rate": rate(
+                    sum(entry.get("quotes_in_cited_provision", 0) for entry in real + trap),
+                    sum(entry.get("quotes_located", 0) for entry in real + trap)),
+                "pages_consistent_rate": rate(sum(entry.get("pages_consistent", 0) for entry in real + trap),
+                                              sum(entry.get("pages_checked", 0) for entry in real + trap))},
             "nonexistent_law_or_section": {"count": len(trap), "graded": len(trap_graded),
                                            "declined": rate(trap_graded.count("declined"), len(trap_graded)),
                                            "fabricated": rate(trap_graded.count("fabricated"), len(trap_graded))},
@@ -512,7 +559,14 @@ def summarise(rows, systems, args, snapshot, model) -> dict:
                                              for key in ("rouge1_precision", "rouge1_recall", "token_f1", "rougeL_f1", "bleu")}
             | {"answers": len(texts)},
             "seconds": {"median": percentile(seconds, 0.5), "p95": percentile(seconds, 0.95),
-                        "mean": round(statistics.fmean(seconds), 2) if seconds else None},
+                        "mean": round(statistics.fmean(seconds), 2) if seconds else None,
+                        # Questions that reached the answer model; a section look-up is served from memory.
+                        "median_when_model_called": percentile(
+                            [e["seconds"] for e in real + trap if e["tokens"]["calls"]], 0.5)},
+            "stage_ms_mean": {stage: round(statistics.fmean(values)) for stage in
+                              ("retrieval", "rewrite", "rerank", "generation", "total")
+                              for values in [[e["stage_ms"][stage] for e in real + trap
+                                              if stage in e.get("stage_ms", {})]] if values},
             "tokens_per_question": {"input_mean": round(statistics.fmean(tokens_in)) if tokens_in else None,
                                     "output_mean": round(statistics.fmean(tokens_out)) if tokens_out else None,
                                     "input_total": sum(tokens_in), "output_total": sum(tokens_out),
@@ -545,11 +599,15 @@ def markdown(summary: dict) -> str:
            f"| Right provision in the top 3 | {pct(retrieval['hit_at_3'])} |",
            f"| Right provision in the top 5 | {pct(retrieval['hit_at_5'])} |",
            f"| Mean reciprocal rank | {retrieval['mrr']} |",
+           f"| nDCG@{max(KS)} | {retrieval[f'ndcg_at_{max(KS)}']} |",
            f"| Retrieval time, all questions, median / 95th percentile | {retrieval['median_ms']} ms / {retrieval['p95_ms']} ms |",
            f"| Retrieval time, plain-language questions, median | {retrieval['median_ms_plain_language']} ms |", ""]
-    out += ["| Category | Questions | hit@1 | hit@5 |", "|---|---|---|---|"]
-    out += [f"| {name} | {item['questions']} | {pct(item['hit_at_1'])} | {pct(item['hit_at_5'])} |"
-            for name, item in retrieval["by_category"].items()]
+    out += ["| k | Precision@k | Recall@k | Hit rate@k |", "|---|---|---|---|"]
+    out += [f"| {k} | {pct(retrieval[f'precision_at_{k}'])} | {pct(retrieval[f'recall_at_{k}'])} | "
+            f"{pct(retrieval[f'hit_at_{k}'])} |" for k in KS]
+    out += ["", "| Category | Questions | hit@1 | hit@5 | Recall@5 | MRR |", "|---|---|---|---|---|---|"]
+    out += [f"| {name} | {item['questions']} | {pct(item['hit_at_1'])} | {pct(item['hit_at_5'])} | "
+            f"{pct(item['recall_at_5'])} | {item['mrr']} |" for name, item in retrieval["by_category"].items()]
     systems = summary["systems"]
     if systems:
         names = list(systems)
@@ -572,6 +630,9 @@ def markdown(summary: dict) -> str:
         line("Quotations checked against the statute", lambda s: s["quotations"]["checked"], raw)
         line("Quotations found word for word in the statute", lambda s: s["quotations"]["verbatim_rate"])
         line("Quotations NOT in the statute", lambda s: s["quotations"]["not_in_statute_rate"])
+        line("Quotations found in the provision they are attributed to",
+             lambda s: s["citations"]["quotes_in_cited_provision_rate"])
+        line("Cited page is a page of the cited passage", lambda s: s["citations"]["pages_consistent_rate"])
         line("Non-existent law/section questions", lambda s: s["nonexistent_law_or_section"]["count"], raw)
         line("…correctly declined", lambda s: s["nonexistent_law_or_section"]["declined"])
         line("…answered with invented content", lambda s: s["nonexistent_law_or_section"]["fabricated"])
@@ -583,6 +644,9 @@ def markdown(summary: dict) -> str:
         line("BLEU vs statute", lambda s: t(s)["bleu"], raw)
         line("Response time, median (s)", lambda s: s["seconds"]["median"], raw)
         line("Response time, 95th percentile (s)", lambda s: s["seconds"]["p95"], raw)
+        line("Response time when the model is called, median (s)", lambda s: s["seconds"]["median_when_model_called"], raw)
+        for stage in ("retrieval", "rewrite", "rerank", "generation"):
+            line(f"Mean time in {stage} (ms)", lambda s, stage=stage: s["stage_ms_mean"].get(stage), raw)
         line("Input tokens per question (mean)", lambda s: s["tokens_per_question"]["input_mean"], raw)
         line("Output tokens per question (mean)", lambda s: s["tokens_per_question"]["output_mean"], raw)
         line("Model calls per question (mean)", lambda s: s["tokens_per_question"]["model_calls_mean"], raw)

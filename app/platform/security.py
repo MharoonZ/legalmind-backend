@@ -162,7 +162,8 @@ async def throttle(request, scope: str, identity: str, maximum: int, *, lease=Fa
             return
         granted = False
         for cost in [min(10, maximum), 1] if lease else [1]:
-            async with db.engine.connect() as connection:
+            # Not the request pool: this request already holds one of its connections.
+            async with db.limiter_engine.connect() as connection:
                 connection = await connection.execution_options(isolation_level="AUTOCOMMIT")
                 count = (
                     await connection.execute(

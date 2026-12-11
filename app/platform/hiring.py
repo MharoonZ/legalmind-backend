@@ -334,8 +334,17 @@ async def relationships(user: User, db: DB, offset: Offset = 0, status: Annotate
 async def relationship_detail(identifier: UUID, user: User, db: DB):
     row = await relationship(db, identifier, user)
     request = await db.get(HiringRequest, row.hiring_request_id) if row.hiring_request_id else None
+    # A draft is private to its author until it is submitted.
     cases = (
-        await db.scalars(select(Case).where(Case.relationship_id == row.id).order_by(Case.updated_at.desc()).limit(200))
+        await db.scalars(
+            select(Case)
+            .where(
+                Case.relationship_id == row.id,
+                or_(Case.status != "DRAFT", Case.proposed_by == user.id, Case.proposed_by.is_(None)),
+            )
+            .order_by(Case.updated_at.desc())
+            .limit(200)
+        )
     ).all()
     # Service agreements from this pair's thread plus multi-party agreements linked to the workspace.
     visible = or_(

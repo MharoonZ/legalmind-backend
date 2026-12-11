@@ -371,3 +371,20 @@ def test_truncated_exact_search_still_explains_missing_references(snapshot):
     result = retrieve(snapshot, "Sections 3, 4 and 98 of the Gambling Ordinance", limit=1)
     assert len(result.candidates) == 1 and result.missing_references == ["Section 98"]
     assert "Section 98" in result.message
+
+
+@pytest.mark.parametrize("opening", [
+    "Summarise", "Summarize", "Describe", "Discuss", "Compare", "Translate", "Interpret", "Quote", "Outline",
+    "Punishment in",
+])
+def test_a_capitalised_first_word_before_a_reference_is_not_part_of_the_law_name(snapshot, opening):
+    # The words before "section 19" used to be read as the start of the Act's title.
+    result = retrieve(snapshot, f"{opening} section 19 of the Punjab Consumer Protection Act 2005")
+    assert result.status == "ok" and result.unknown_law is None
+    assert result.analysis.scope == (law_id(CONSUMER),) and labels(result) == [(CONSUMER, "19")]
+
+
+def test_a_law_outside_the_collection_is_still_unknown_after_a_capitalised_first_word(snapshot):
+    result = retrieve(snapshot, "Summarise Section 302 of the Pakistan Penal Code 1860")
+    assert result.status == "no_results" and not result.candidates
+    assert result.unknown_law == "Pakistan Penal Code 1860" and result.missing_references == ["Section 302"]

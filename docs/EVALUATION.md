@@ -57,6 +57,13 @@ publication are skipped and listed.
 |---|---|
 | hit@1 / hit@3 / hit@5 | The answering provision is ranked first / in the top 3 / top 5 retrieved provisions |
 | Mean reciprocal rank | Average of 1/rank of the answering provision (1.0 means always first) |
+| Precision@k | Of the first k retrieved provisions, the share that are answering provisions. With one answering provision the best possible value is 1/k |
+| Recall@k | Of the answering provisions of a question, the share found in the first k |
+| Hit rate@k | Share of questions with at least one answering provision in the first k (the same as hit@k) |
+| nDCG@10 | Like MRR, but rewards every answering provision and discounts lower ranks by log2 |
+| Quotations found in the provision they are attributed to | The quotation is located in the text of the cited section, not merely somewhere in the law |
+| Cited page is a page of the cited passage | The page number of a citation is one of the pages the cited passage was extracted from |
+| Mean time in retrieval / rewrite / rerank / generation | Where the response time goes, from the timings the answer service reports |
 | Cites the section that answers the question | A citation names the labelled law and section. For the baseline, a named source or a "section N" in the answer text counts |
 | Answers carrying a source page reference | The answer has at least one citation tied to a page of the source PDF |
 | Quotations found word for word | Each quotation of five words or more is searched for in the published text after normalising case, spacing and punctuation |
@@ -90,6 +97,27 @@ of `results.json` before quoting a graded figure.
   the price of an answer that can be checked.
 - Results depend on the publication and the model. Quote them with the date,
   the publication and the model named at the top of the report.
+
+## Comparing the search signals
+
+`scripts/eval/retrieval_modes.py` ranks the plain-language questions four ways
+with the service's own ranking function: keyword search alone (BM25), semantic
+search alone (BGE-M3 vectors), the hybrid of both (reciprocal rank fusion), and
+the hybrid followed by the cross-encoder reranker. It needs no model key.
+
+```
+python -m scripts.eval.retrieval_modes --output reports/modes      # all four modes
+python -m scripts.eval.retrieval_modes --no-rerank                  # skip the slow reranker on a CPU
+```
+
+It prints the table and, with `--output`, writes `summary.md`, `summary.json`
+and `results.json` (every question with its rank in each mode) to that folder.
+Questions that name a section are left out: they are answered by a direct
+look-up, not by search.
+
+The metric functions are in `scripts/eval/metrics.py` and are unit-tested in
+`tests/test_eval_metrics.py`. All of this runs from the backend terminal only;
+nothing is shown in the web interface.
 
 ## Related checks
 

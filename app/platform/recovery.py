@@ -111,7 +111,8 @@ async def issue(body, request: Request, db):
             OtpChallenge(
                 id=identifier,
                 user_id=None,
-                otp_hash=secrets.token_hex(32),
+                # Ties the decoy to this address; no code can match it.
+                otp_hash=otp_digest(identifier, "decoy|" + body.email, settings),
                 expires_at=now() + timedelta(seconds=expires),
             )
         )
@@ -147,6 +148,11 @@ async def verify_otp(body: OtpVerify, request: Request, db: DB):
     row = await db.scalar(select(OtpChallenge).where(OtpChallenge.id == str(body.challenge_id)).with_for_update())
     # The challenge must belong to this reset request: same address, same challenge id.
     if not row or row.used or row.user_id != (user.id if user else None):
+        return failure("otp_invalid", "This verification code is no longer valid. Please request a new code.")
+    # A decoy belongs to the one unknown address it was issued for, like a real challenge.
+    if row.user_id is None and not hmac.compare_digest(
+        row.otp_hash, otp_digest(row.id, "decoy|" + body.email, settings)
+    ):
         return failure("otp_invalid", "This verification code is no longer valid. Please request a new code.")
     if row.expires_at.replace(tzinfo=UTC) <= now():
         return failure("otp_expired", "Your verification code has expired. Please request a new code.")
